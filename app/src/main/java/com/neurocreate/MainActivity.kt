@@ -26,9 +26,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
-        val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: error("Не удалось открыть файл")
-        require(content.length <= 5_000_000) { "Файл слишком большой (максимум 5 МБ)" }
+        val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+            val output = StringBuilder()
+            val buffer = CharArray(8192)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                require(output.length + count <= 5_000_000) { "Файл слишком большой (максимум 5 МБ)" }
+                output.append(buffer, 0, count)
+            }
+            output.toString()
+        } ?: error("Не удалось открыть файл")
         val rows = content.removePrefix("\uFEFF").lineSequence()
             .filter { it.isNotBlank() }
             .take(100_001)
@@ -39,10 +47,10 @@ class MainActivity : ComponentActivity() {
                 }
             }.toList()
         require(rows.isNotEmpty()) { "Файл пуст" }
-        require(rows.size <= 100_000) { "Слишком много строк (максимум 100 000)" }
+        require(rows.size <= 20_000) { "Слишком много строк (максимум 20 000)" }
         val width = rows.first().size
-        require(width >= 2 && rows.all { it.size == width }) {
-            "В CSV должны быть одинаковые числовые строки и минимум два столбца"
+        require(width in 2..257 && rows.all { it.size == width }) {
+            "В CSV нужны одинаковые числовые строки: 1–256 входных столбцов и 1 целевой"
         }
         require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
@@ -170,7 +178,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             validationDataset = generated.validation
                             calculatorScale = generated.outputScale
                             datasetName = "Шашки — оценка позиции"
-                            status = "Создано 1200 обучающих и 160 проверочных позиций"
+                            status = "Создано 600 обучающих и 120 проверочных позиций"
                             resultIsCalculator = false
                         },
                         label = { Text("Шашки") }
@@ -195,7 +203,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Импортировать CSV") }
                     Text(
-                        "Формат CSV: числовые столбцы без заголовка; последний столбец — целевое значение. Пока поддерживается одна числовая цель.",
+                        "Формат CSV: числовые столбцы без заголовка; последний столбец — цель. До 20 000 строк и 256 входных признаков. Кавычки и текстовые поля не поддерживаются.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.LightGray
                     )
@@ -228,13 +236,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val layerSizes = layerTokens.map { it.trim().toIntOrNull() }
                             val epochCount = epochsText.toIntOrNull()
                             val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
-                            if (layerTokens.isEmpty() || layerSizes.any { it == null } ||
-                                layerSizes.any { it == null || it !in 1..512 } ||
+                            if (layerTokens.size !in 1..8 || layerSizes.any { it == null } ||
+                                layerSizes.any { it == null || it !in 1..256 } ||
                                 epochCount == null || epochCount !in 1..100_000 ||
                                 learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
                                 dataset.isEmpty()
                             ) {
-                                errorMessage = "Проверь слои (например 16,8), эпохи (1–100 000) и скорость обучения (0.000001–1)."
+                                errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000) и скорость обучения (0.000001–1)."
                                 return@Button
                             }
                             val validLayers = layerSizes.filterNotNull()
@@ -249,6 +257,18 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val dataSnapshot = dataset.toList()
                             val validationSnapshot = if (validationDataset.isEmpty()) dataSnapshot else validationDataset.toList()
+                            val inputCount = dataSnapshot.first().first.size
+                            val outputCount = dataSnapshot.first().second.size
+                            val layerShape = listOf(inputCount.toLong()) + layerSizes.filterNotNull().map { it.toLong() } + outputCount.toLong()
+                            val parameterCount = layerShape.zipWithNext().sumOf { (a, b) -> a * b + b }
+                            val estimatedWork = epochCount.toLong() * dataSnapshot.size * parameterCount
+                            if (dataSnapshot.size > 20_000 || validationSnapshot.size > 5_000 ||
+                                inputCount !in 1..256 || outputCount !in 1..32 ||
+                                parameterCount > 500_000 || estimatedWork > 250_000_000L
+                            ) {
+                                errorMessage = "Слишком большая задача для безопасного запуска на телефоне. Уменьши число примеров, слоёв или эпох."
+                                return@Button
+                            }
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
                             val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
