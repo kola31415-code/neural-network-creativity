@@ -84,7 +84,9 @@ class DenseNetwork(
         onProgress: (Int, Double) -> Unit
     ): TrainingResult {
         require(inputs.isNotEmpty() && inputs.size == targets.size)
-        require(inputs.all { it.size == sizes.first() } && targets.all { it.size == outputSize })
+        require(epochs in 1..100_000)
+        require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
+        require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
         val batchSize = minOf(16, inputs.size)
         val totalEpochs = epochs.coerceIn(1, 100_000)
@@ -170,27 +172,13 @@ class DenseNetwork(
         }
 
         for (l in weights.indices) {
-            val flatM = mW[l].flatMap { it.toList() }.toMutableList()
-            val flatV = vW[l].flatMap { it.toList() }.toMutableList()
-            var k = 0
             for (j in weights[l].indices) {
                 val gb = gB[l][j] / count
                 biases[l][j] -= lr * update(gb, mB[l], vB[l], j)
                 for (i in weights[l][j].indices) {
                     val g = gW[l][j][i] / count
-                    val m = doubleArrayOf(flatM[k])
-                    val v = doubleArrayOf(flatV[k])
-                    weights[l][j][i] -= lr * update(g, m, v, 0)
-                    flatM[k] = m[0]
-                    flatV[k] = v[0]
-                    k++
+                    weights[l][j][i] -= lr * update(g, mW[l][j], vW[l][j], i)
                 }
-            }
-            k = 0
-            for (j in mW[l].indices) for (i in mW[l][j].indices) {
-                mW[l][j][i] = flatM[k]
-                vW[l][j][i] = flatV[k]
-                k++
             }
         }
     }
