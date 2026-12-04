@@ -162,6 +162,20 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             label = { Text("AND") }
                         )
                     }
+                    FilterChip(
+                        selected = datasetName.startsWith("Шашки"),
+                        onClick = {
+                            val generated = CheckersData.generate()
+                            dataset = generated.training
+                            validationDataset = generated.validation
+                            calculatorScale = generated.outputScale
+                            datasetName = "Шашки — оценка позиции"
+                            status = "Создано 1200 обучающих и 160 проверочных позиций"
+                            resultIsCalculator = false
+                        },
+                        label = { Text("Шашки") }
+                    )
+                    Text("Режим шашек обучает сеть оценивать материальное преимущество по расположению фигур. Это пока оценщик позиции, а не полноценный игровой соперник.")
                     Text("Калькулятор: выбери арифметическую операцию")
                     EnumDropdown("Операция", calculatorOperation, ArithmeticOperation.entries) { calculatorOperation = it }
                     OutlinedButton(
