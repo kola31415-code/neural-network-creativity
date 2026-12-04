@@ -2,6 +2,9 @@ package com.neurocreate
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import java.io.File
+import java.io.FileOutputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,7 +25,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NeuroCreateApp(::readCsv) }
+        setContent { NeuroCreateApp(::readCsv, ::importModel) }
     }
 
     private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
@@ -55,11 +58,45 @@ class MainActivity : ComponentActivity() {
         require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
     }
+
+    private fun importModel(uri: Uri): String {
+        val displayName = contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }.orEmpty()
+        require(displayName.endsWith(".gguf", ignoreCase = true)) {
+            "Выбери файл языковой модели с расширением .gguf"
+        }
+
+        val modelDirectory = File(filesDir, "models").apply { mkdirs() }
+        val target = File(modelDirectory, "current.gguf")
+        val temporary = File(modelDirectory, "current.gguf.tmp")
+        try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temporary).use { output -> input.copyTo(output) }
+            } ?: error("Не удалось открыть файл модели")
+            require(temporary.length() > 0L) { "Файл модели пуст" }
+            if (target.exists()) target.delete()
+            check(temporary.renameTo(target)) { "Не удалось сохранить модель во внутреннюю память" }
+            return target.absolutePath
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>) {
+private fun NeuroCreateApp(
+    importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>,
+    importModel: (Uri) -> String
+) {
     var page by remember { mutableIntStateOf(0) }
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
@@ -112,11 +149,11 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
+                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ").forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = page == index,
                             onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
+                            icon = { Text(listOf("⚙", "▶", "⌁", "✦")[index]) },
                             label = { Text(label) }
                         )
                     }
@@ -324,7 +361,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         color = Color.LightGray
                     )
                 }
-                else -> Column(
+                2 -> Column(
                     Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -355,6 +392,10 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         }
                     }
                 }
+                3 -> LocalChatScreen(
+                    importModel = importModel,
+                    modifier = Modifier.padding(padding)
+                )
             }
         }
     }
