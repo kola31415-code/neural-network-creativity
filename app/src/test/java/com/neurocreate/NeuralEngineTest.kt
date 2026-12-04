@@ -52,16 +52,10 @@ class NeuralEngineTest {
             outputSize = 1,
             config = TrainingConfig(hiddenLayers = listOf(4))
         )
-        val samples = ExampleData.xor()
+        val inputs = List(20_000) { doubleArrayOf(0.0, 1.0) }
+        val targets = List(20_000) { doubleArrayOf(1.0) }
         assertThrows(IllegalArgumentException::class.java) {
-            network.train(
-                samples.map { it.first },
-                samples.map { it.second },
-                100_000,
-                { _, _ -> },
-                validationInputs = samples.map { it.first },
-                validationTargets = samples.map { it.second }
-            )
+            network.train(inputs, targets, 100_000, { _, _ -> })
         }
     }
 
