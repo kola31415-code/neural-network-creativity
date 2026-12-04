@@ -204,7 +204,9 @@ class DenseNetwork(
                 biases[l][j] -= lr * biasUpdate
                 for (i in weights[l][j].indices) {
                     val g = gW[l][j][i] / count
-                    weights[l][j][i] -= lr * update(g, mW[l][j], vW[l][j], i)
+                    val weightUpdate = update(g, mW[l][j], vW[l][j], sW[l][j], i)
+                    val decay = if (config.optimizer == Optimizer.ADAMW) 0.01 * weights[l][j][i] else 0.0
+                    weights[l][j][i] -= lr * (weightUpdate + decay)
                 }
             }
         }
