@@ -1,0 +1,306 @@
+package com.neurocreate
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { NeuroCreateApp(::readCsv) }
+    }
+
+    private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
+        val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            ?: error("Не удалось открыть файл")
+        val rows = content.lineSequence().filter { it.isNotBlank() }.map { line ->
+            line.split(',', ';', '\t').map { it.trim().replace(',', '.').toDouble() }
+        }.toList()
+        require(rows.isNotEmpty()) { "Файл пуст" }
+        val width = rows.first().size
+        require(width >= 2 && rows.all { it.size == width }) { "В CSV должны быть одинаковые числовые строки и минимум два столбца" }
+        return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>) {
+    var page by remember { mutableIntStateOf(0) }
+    var architecture by remember { mutableStateOf("8,8") }
+    var epochsText by remember { mutableStateOf("1000") }
+    var rateText by remember { mutableStateOf("0.03") }
+    var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
+    var activation by remember { mutableStateOf(Activation.RELU) }
+    var dataset by remember { mutableStateOf(ExampleData.xor()) }
+    var datasetName by remember { mutableStateOf("XOR — пример") }
+    var progress by remember { mutableIntStateOf(0) }
+    var loss by remember { mutableDoubleStateOf(0.0) }
+    var status by remember { mutableStateOf("Готово к обучению") }
+    var isTraining by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(emptyList<TrainingPoint>()) }
+    var predictions by remember { mutableStateOf(emptyList<DoubleArray>()) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                dataset = importCsv(uri)
+                datasetName = "Импортированный CSV"
+                status = "Загружено примеров: \${dataset.size}"
+                errorMessage = null
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Не удалось прочитать CSV"
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Color(0xFF9B8CFF),
+        secondary = Color(0xFF54D6C7),
+        background = Color(0xFF0D1020),
+        surface = Color(0xFF171B2E)
+    )) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Нейро Криэйт") },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))
+                )
+            },
+            bottomBar = {
+                NavigationBar {
+                    listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
+                        NavigationBarItem(
+                            selected = page == index,
+                            onClick = { page = index },
+                            icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            },
+            containerColor = Color(0xFF0D1020)
+        ) { padding ->
+            when (page) {
+                0 -> Column(
+                    Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("Создай свою нейросеть", style = MaterialTheme.typography.headlineSmall)
+                    Text("Архитектура: многослойный перцептрон (MLP)")
+                    OutlinedTextField(
+                        value = architecture,
+                        onValueChange = { architecture = it },
+                        label = { Text("Скрытые слои: нейроны через запятую") },
+                        supportingText = { Text("Например: 16, 8, 4 — три скрытых слоя") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = epochsText,
+                        onValueChange = { epochsText = it.filter(Char::isDigit).take(6) },
+                        label = { Text("Эпохи (по умолчанию 1000)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = rateText,
+                        onValueChange = { rateText = it },
+                        label = { Text("Скорость обучения") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    EnumDropdown("Метод обучения", optimizer, Optimizer.entries) { optimizer = it }
+                    EnumDropdown("Функция активации", activation, Activation.entries) { activation = it }
+                    HorizontalDivider()
+                    Text("Обучающие данные", style = MaterialTheme.typography.titleMedium)
+                    Text("Выбранный набор: $datasetName")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var selectedExample by remember { mutableStateOf("XOR") }
+                        FilterChip(
+                            selected = selectedExample == "XOR",
+                            onClick = { selectedExample = "XOR"; dataset = ExampleData.xor(); datasetName = "XOR — пример" },
+                            label = { Text("XOR") }
+                        )
+                        FilterChip(
+                            selected = selectedExample == "AND",
+                            onClick = { selectedExample = "AND"; dataset = ExampleData.and(); datasetName = "AND — пример" },
+                            label = { Text("AND") }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { picker.launch(arrayOf("text/*", "text/csv", "application/vnd.ms-excel")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Импортировать CSV") }
+                    Text(
+                        "Формат CSV: числовые столбцы без заголовка; последний столбец — целевое значение. Пока поддерживается одна числовая цель.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.LightGray
+                    )
+                    Button(onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Перейти к обучению")
+                    }
+                    Text(
+                        "Офлайн-режим: данные не отправляются в сеть. Приложение не запрашивает доступ к интернету.",
+                        color = Color(0xFF54D6C7),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                1 -> Column(
+                    Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text("Обучение", style = MaterialTheme.typography.headlineSmall)
+                    Text(status)
+                    val totalEpochs = (epochsText.toIntOrNull() ?: 1000).coerceAtLeast(1)
+                    LinearProgressIndicator(
+                        progress = { (progress.toFloat() / totalEpochs).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Эпоха: $progress / $totalEpochs")
+                    Text("Loss: \${"%.6f".format(loss)}")
+                    Button(
+                        enabled = !isTraining,
+                        onClick = {
+                            val layerSizes = architecture.split(',').mapNotNull { it.trim().toIntOrNull() }
+                            val epochCount = epochsText.toIntOrNull()?.coerceIn(1, 100_000) ?: 1000
+                            val learningRate = rateText.toDoubleOrNull()
+                            if (layerSizes.isEmpty() || layerSizes.any { it !in 1..512 } ||
+                                learningRate == null || learningRate <= 0.0 || dataset.isEmpty()
+                            ) {
+                                errorMessage = "Проверь архитектуру, скорость обучения и набор данных."
+                                return@Button
+                            }
+                            if (dataset.any { it.first.size != dataset.first().first.size || it.second.size != dataset.first().second.size }) {
+                                errorMessage = "Размерность примеров в наборе данных не совпадает."
+                                return@Button
+                            }
+                            val dataSnapshot = dataset.toList()
+                            val config = TrainingConfig(layerSizes, epochCount, learningRate, optimizer, activation)
+                            isTraining = true
+                            progress = 0
+                            loss = 0.0
+                            history = emptyList()
+                            errorMessage = null
+                            status = "Идёт обучение на устройстве…"
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.Default) {
+                                        val network = DenseNetwork(
+                                            dataSnapshot.first().first.size,
+                                            dataSnapshot.first().second.size,
+                                            config
+                                        )
+                                        network.train(
+                                            dataSnapshot.map { it.first },
+                                            dataSnapshot.map { it.second },
+                                            epochCount
+                                        ) { epoch, currentLoss ->
+                                            launch(Dispatchers.Main) {
+                                                progress = epoch
+                                                loss = currentLoss
+                                            }
+                                        }
+                                    }
+                                    history = result.history
+                                    predictions = result.predictions
+                                    status = "Обучение завершено"
+                                    page = 2
+                                } catch (e: Exception) {
+                                    errorMessage = e.message ?: "Ошибка обучения"
+                                    status = "Обучение остановлено"
+                                } finally {
+                                    isTraining = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (isTraining) "Обучение…" else "Начать обучение") }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Text(
+                        "Важно: длительное обучение расходует заряд и нагревает телефон. Начинай с небольших наборов данных и архитектур.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.LightGray
+                    )
+                }
+                else -> Column(
+                    Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Результаты", style = MaterialTheme.typography.headlineSmall)
+                    if (history.isEmpty()) {
+                        Text("Пока нет результатов. Запусти обучение.")
+                    } else {
+                        Text("Последний Loss: \${"%.6f".format(history.last().loss)}")
+                        Text("График ошибки")
+                        LossChart(history)
+                        Text("Предсказания на обучающих данных", style = MaterialTheme.typography.titleMedium)
+                        predictions.forEachIndexed { index, output ->
+                            Text("\${index + 1}. \${output.joinToString { "%.4f".format(it) }}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T : Enum<T>> EnumDropdown(
+    label: String,
+    selected: T,
+    options: List<T>,
+    onSelect: (T) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = selected.name,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            modifier = Modifier.menuAnchor().fillMaxWidth()
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.name) },
+                    onClick = { onSelect(option); expanded = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LossChart(points: List<TrainingPoint>) {
+    Canvas(Modifier.fillMaxWidth().height(180.dp)) {
+        if (points.size < 2) return@Canvas
+        val maxLoss = points.maxOf { it.loss }.coerceAtLeast(1e-9)
+        val minLoss = points.minOf { it.loss }
+        val range = (maxLoss - minLoss).coerceAtLeast(1e-9)
+        val path = androidx.compose.ui.graphics.Path()
+        points.forEachIndexed { index, point ->
+            val x = size.width * index / (points.size - 1)
+            val y = size.height * (1.0 - (point.loss - minLoss) / range)
+            if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+        }
+        drawPath(path, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+    }
+}
