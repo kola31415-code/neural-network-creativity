@@ -41,7 +41,7 @@ class NeuralEngineTest {
                 { _, _ -> }
             )
             assertEquals(4, result.predictions.size)
-            assertTrue(result.predictions.flatten().all(Double::isFinite))
+            assertTrue(result.predictions.all { row -> row.all(Double::isFinite) })
         }
     }
 }
