@@ -45,7 +45,8 @@ class DenseNetwork(
 
     init {
         require(inputSize > 0 && outputSize > 0)
-        require(config.hiddenLayers.isNotEmpty() && config.hiddenLayers.all { it in 1..512 })
+        require(config.hiddenLayers.size in 1..8 && config.hiddenLayers.all { it in 1..256 })
+        require(sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b } <= 500_000L)
         val random = Random(seed)
         for (l in 0 until sizes.lastIndex) {
             val fanIn = sizes[l]
@@ -77,7 +78,7 @@ class DenseNetwork(
     }
 
     fun predict(input: DoubleArray): DoubleArray {
-        require(input.size == sizes.first())
+        require(input.size == sizes.first() && input.all(Double::isFinite))
         var a = input
         for (l in weights.indices) {
             val z = DoubleArray(weights[l].size) { j ->
@@ -96,26 +97,33 @@ class DenseNetwork(
         validationInputs: List<DoubleArray> = inputs,
         validationTargets: List<DoubleArray> = targets
     ): TrainingResult {
-        require(inputs.isNotEmpty() && inputs.size == targets.size)
+        require(inputs.isNotEmpty() && inputs.size <= 20_000 && inputs.size == targets.size)
         require(epochs in 1..100_000)
+        val parameterCount = sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }
+        require(parameterCount <= 500_000L)
+        require(epochs.toLong() * inputs.size * parameterCount <= 250_000_000L) {
+            "Слишком большой объём вычислений для одного запуска"
+        }
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
-        require(validationInputs.size == validationTargets.size)
+        require(validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
         require(validationInputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(validationTargets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
         val batchSize = minOf(16, inputs.size)
         val totalEpochs = epochs.coerceIn(1, 100_000)
 
+        val progressInterval = maxOf(1, totalEpochs / 100)
         for (epoch in 1..totalEpochs) {
             var epochLoss = 0.0
             val order = inputs.indices.shuffled()
             for (start in order.indices step batchSize) {
-                val batch = order.drop(start).take(batchSize)
+                val batchEnd = minOf(start + batchSize, order.size)
                 val gW = weights.map { layer -> Array(layer.size) { DoubleArray(layer[0].size) } }
                 val gB = biases.map { DoubleArray(it.size) }
 
-                for (idx in batch) {
+                for (position in start until batchEnd) {
+                    val idx = order[position]
                     val activations = mutableListOf(inputs[idx])
                     val zs = mutableListOf<DoubleArray>()
                     var a = inputs[idx]
@@ -146,12 +154,12 @@ class DenseNetwork(
                         }
                     }
                 }
-                applyGradients(gW, gB, batch.size)
+                applyGradients(gW, gB, batchEnd - start)
             }
 
             epochLoss /= inputs.size
             if (!epochLoss.isFinite()) error("Ошибка: значение Loss стало бесконечным")
-            if (epoch == 1 || epoch % 10 == 0 || epoch == totalEpochs) {
+            if (epoch == 1 || epoch % progressInterval == 0 || epoch == totalEpochs) {
                 history += TrainingPoint(epoch, epochLoss)
                 onProgress(epoch, epochLoss)
             }
