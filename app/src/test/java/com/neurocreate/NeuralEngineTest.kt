@@ -2,6 +2,7 @@ package com.neurocreate
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class NeuralEngineTest {
@@ -43,5 +44,25 @@ class NeuralEngineTest {
             assertEquals(4, result.predictions.size)
             assertTrue(result.predictions.all { row -> row.all(Double::isFinite) })
         }
+    } 
+    @Test
+    fun rejectsTrainingThatExceedsDeviceWorkBudget() {
+        val network = DenseNetwork(
+            inputSize = 2,
+            outputSize = 1,
+            config = TrainingConfig(hiddenLayers = listOf(4))
+        )
+        val samples = ExampleData.xor()
+        assertThrows(IllegalArgumentException::class.java) {
+            network.train(
+                samples.map { it.first },
+                samples.map { it.second },
+                100_000,
+                { _, _ -> },
+                validationInputs = samples.map { it.first },
+                validationTargets = samples.map { it.second }
+            )
+        }
     }
+
 }
