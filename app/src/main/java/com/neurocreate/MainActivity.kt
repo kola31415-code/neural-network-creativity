@@ -71,6 +71,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var isTraining by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<TrainingPoint>()) }
     var predictions by remember { mutableStateOf(emptyList<DoubleArray>()) }
+    var expectedValues by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -269,6 +270,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     resultIsCalculator = calculatorMode
                                     history = result.history
                                     predictions = result.predictions
+                                    expectedValues = result.expected
                                     status = "Обучение завершено"
                                     page = 2
                                 } catch (e: Exception) {
@@ -303,8 +305,19 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
                             style = MaterialTheme.typography.titleMedium
                         )
+                        if (resultIsCalculator && predictions.isNotEmpty()) {
+                            val meanAbsoluteError = predictions.indices.map { index ->
+                                kotlin.math.abs(predictions[index][0] - expectedValues[index][0]) * resultScale
+                            }.average()
+                            Text("Средняя абсолютная ошибка на новых примерах: ${"%.4f".format(meanAbsoluteError)}")
+                        }
                         predictions.take(12).forEachIndexed { index, output ->
-                            Text("${index + 1}. Выход сети: ${"%.4f".format(output.firstOrNull()?.times(resultScale) ?: 0.0)}")
+                            val predicted = output.firstOrNull()?.times(resultScale) ?: 0.0
+                            val expected = expectedValues.getOrNull(index)?.firstOrNull()?.times(resultScale)
+                            Text(
+                                if (expected != null) "${index + 1}. Правильный ответ: ${"%.3f".format(expected)} · сеть: ${"%.3f".format(predicted)}"
+                                else "${index + 1}. Выход сети: ${"%.4f".format(predicted)}"
+                            )
                         }
                     }
                 }
