@@ -3,13 +3,16 @@ package com.neurocreate
 import kotlin.random.Random
 
 /**
- * Генерирует позиции для учебной задачи: оценка материального преимущества.
- * Это не полный движок шашек и не генератор оптимальных ходов.
+ * Создаёт учебные позиции для оценки материального баланса.
+ * Это упрощённый генератор: цепочки взятий и полные правила ничьей не моделируются.
  */
 object CheckersData {
     private data class Piece(val square: Int, val side: Int, val king: Boolean)
+    private data class Move(val piece: Piece, val destination: Int, val capturedSquare: Int? = null)
 
     fun generate(trainingCount: Int = 1200, validationCount: Int = 160): CalculatorDataset {
+        require(trainingCount in 1..20_000 && validationCount in 1..5_000)
+
         fun initial(): MutableList<Piece> = buildList {
             for (row in 0..2) for (col in 0..7) {
                 if ((row + col) % 2 == 1) add(Piece(row * 8 + col, 1, false))
@@ -19,31 +22,62 @@ object CheckersData {
             }
         }.toMutableList()
 
-        fun moves(pieces: List<Piece>, side: Int): List<Pair<Piece, Int>> {
+        fun moves(pieces: List<Piece>, side: Int): List<Move> {
             val occupied = pieces.associateBy { it.square }
-            val captures = mutableListOf<Pair<Piece, Int>>()
-            val quiet = mutableListOf<Pair<Piece, Int>>()
+            val captures = mutableListOf<Move>()
+            val quiet = mutableListOf<Move>()
+            val directions = listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+
             for (piece in pieces.filter { it.side == side }) {
                 val row = piece.square / 8
                 val col = piece.square % 8
-                for (dr in listOf(-1, 1)) for (dc in listOf(-1, 1)) {
-                    val middleRow = row + dr
-                    val middleCol = col + dc
-                    val landingRow = row + 2 * dr
-                    val landingCol = col + 2 * dc
-                    if (middleRow !in 0..7 || middleCol !in 0..7 ||
-                        landingRow !in 0..7 || landingCol !in 0..7 ||
-                        (middleRow + middleCol) % 2 != 1 ||
-                        (landingRow + landingCol) % 2 != 1) continue
-                    val middleSquare = middleRow * 8 + middleCol
-                    val landingSquare = landingRow * 8 + landingCol
-                    val middlePiece = occupied[middleSquare]
-                    if (middlePiece != null && middlePiece.side != side && landingSquare !in occupied) {
-                        // Захват возможен в обе стороны; для шашки обычный ход только вперёд.
-                        captures += piece to landingSquare
-                    } else if (middlePiece == null && landingSquare !in occupied &&
-                        (piece.king || dr == side)) {
-                        quiet += piece to middleSquare
+                if (!piece.king) {
+                    for ((dr, dc) in directions) {
+                        val nr = row + dr
+                        val nc = col + dc
+                        if (nr !in 0..7 || nc !in 0..7 || (nr + nc) % 2 != 1) continue
+                        val near = nr * 8 + nc
+                        val target = occupied[near]
+                        if (target == null && dr == side) {
+                            quiet += Move(piece, near)
+                        } else if (target != null && target.side != side) {
+                            val lr = row + 2 * dr
+                            val lc = col + 2 * dc
+                            if (lr in 0..7 && lc in 0..7 && (lr + lc) % 2 == 1) {
+                                val landing = lr * 8 + lc
+                                if (landing !in occupied) captures += Move(piece, landing, near)
+                            }
+                        }
+                    }
+                } else {
+                    for ((dr, dc) in directions) {
+                        var r = row + dr
+                        var c = col + dc
+                        while (r in 0..7 && c in 0..7 && r * 8 + c !in occupied) {
+                            quiet += Move(piece, r * 8 + c)
+                            r += dr
+                            c += dc
+                        }
+                        var enemySquare: Int? = null
+                        while (r in 0..7 && c in 0..7) {
+                            val square = r * 8 + c
+                            val blocker = occupied[square]
+                            if (blocker == null) {
+                                r += dr
+                                c += dc
+                                continue
+                            }
+                            if (blocker.side == side || enemySquare != null) break
+                            enemySquare = square
+                            r += dr
+                            c += dc
+                            while (r in 0..7 && c in 0..7 && r * 8 + c !in occupied) {
+                                captures += Move(piece, r * 8 + c, enemySquare)
+                                r += dr
+                                c += dc
+                            }
+                            break
+                        }
                     }
                 }
             }
@@ -54,28 +88,17 @@ object CheckersData {
             val pieces = initial()
             var side = 1
             repeat(random.nextInt(8, 70)) {
-                if (pieces.none { it.side == side }) {
-                    side = -side
-                    return@repeat
-                }
                 val options = moves(pieces, side)
                 if (options.isEmpty()) {
                     side = -side
                     return@repeat
                 }
                 val move = options.random(random)
-                val piece = move.first
-                val fromRow = piece.square / 8
-                val fromCol = piece.square % 8
-                val toRow = move.second / 8
-                val toCol = move.second % 8
-                if (kotlin.math.abs(fromRow - toRow) == 2) {
-                    val captured = ((fromRow + toRow) / 2) * 8 + (fromCol + toCol) / 2
-                    pieces.removeAll { it.square == captured }
-                }
-                pieces.remove(piece)
-                val promoted = piece.king || (side == 1 && toRow == 7) || (side == -1 && toRow == 0)
-                pieces += Piece(move.second, side, promoted)
+                pieces.remove(move.piece)
+                move.capturedSquare?.let { captured -> pieces.removeAll { it.square == captured } }
+                val row = move.destination / 8
+                val promoted = move.piece.king || (side == 1 && row == 7) || (side == -1 && row == 0)
+                pieces += Piece(move.destination, side, promoted)
                 side = -side
             }
             return pieces
