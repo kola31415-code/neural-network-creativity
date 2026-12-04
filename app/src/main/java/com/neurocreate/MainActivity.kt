@@ -194,7 +194,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val epochCount = epochsText.toIntOrNull()
                             val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
                             if (layerTokens.isEmpty() || layerSizes.any { it == null } ||
-                                layerSizes.any { it !in 1..512 } ||
+                                layerSizes.any { it == null || it !in 1..512 } ||
                                 epochCount == null || epochCount !in 1..100_000 ||
                                 learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
                                 dataset.isEmpty()
