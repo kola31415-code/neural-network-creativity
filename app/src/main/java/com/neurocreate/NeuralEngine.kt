@@ -156,8 +156,8 @@ class DenseNetwork(
             Optimizer.ADAM -> {
                 m[index] = beta1 * m[index] + (1.0 - beta1) * g
                 v[index] = beta2 * v[index] + (1.0 - beta2) * g * g
-                (m[index] / (1.0 - beta1.pow(step))) /
-                    (kotlin.math.sqrt(v[index] / (1.0 - beta2.pow(step))) + 1e-8)
+                (m[index] / (1.0 - beta1.pow(step.toDouble()))) /
+                    (kotlin.math.sqrt(v[index] / (1.0 - beta2.pow(step.toDouble()))) + 1e-8)
             }
             Optimizer.RMSPROP -> {
                 v[index] = 0.99 * v[index] + 0.01 * g * g
