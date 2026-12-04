@@ -44,7 +44,7 @@ class DenseNetwork(
     private var step = 0
 
     init {
-        require(inputSize > 0 && outputSize > 0)
+        require(inputSize in 1..256 && outputSize in 1..32)
         require(config.hiddenLayers.size in 1..8 && config.hiddenLayers.all { it in 1..256 })
         require(sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b } <= 500_000L)
         val random = Random(seed)
@@ -107,6 +107,9 @@ class DenseNetwork(
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
         require(validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
+        require(validationInputs.size.toLong() * parameterCount <= 25_000_000L) {
+            "Слишком большой объём проверочных вычислений"
+        }
         require(validationInputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(validationTargets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
