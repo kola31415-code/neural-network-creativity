@@ -26,30 +26,24 @@ object CheckersData {
             for (piece in pieces.filter { it.side == side }) {
                 val row = piece.square / 8
                 val col = piece.square % 8
-                val stepDirections = if (piece.king) listOf(-1, 1) else listOf(side)
-                for (dr in stepDirections) for (dc in listOf(-1, 1)) {
-                    val nr = row + dr
-                    val nc = col + dc
-                    if (nr !in 0..7 || nc !in 0..7 || (nr + nc) % 2 != 1) continue
-                    val next = nr * 8 + nc
-                    val target = occupied[next]
-                    if (target == null) quiet += piece to next
-                    else if (target.side != side) {
-                        // В русских шашках простая шашка может бить в обе стороны.
-                        for (captureDr in listOf(-1, 1)) for (captureDc in listOf(-1, 1)) {
-                            val middleRow = row + captureDr
-                            val middleCol = col + captureDc
-                            val landingRow = row + 2 * captureDr
-                            val landingCol = col + 2 * captureDc
-                            if (middleRow !in 0..7 || middleCol !in 0..7 ||
-                                landingRow !in 0..7 || landingCol !in 0..7 ||
-                                (landingRow + landingCol) % 2 != 1) continue
-                            val middle = occupied[middleRow * 8 + middleCol]
-                            val landing = landingRow * 8 + landingCol
-                            if (middle != null && middle.side != side && landing !in occupied) {
-                                captures += piece to landing
-                            }
-                        }
+                for (dr in listOf(-1, 1)) for (dc in listOf(-1, 1)) {
+                    val middleRow = row + dr
+                    val middleCol = col + dc
+                    val landingRow = row + 2 * dr
+                    val landingCol = col + 2 * dc
+                    if (middleRow !in 0..7 || middleCol !in 0..7 ||
+                        landingRow !in 0..7 || landingCol !in 0..7 ||
+                        (middleRow + middleCol) % 2 != 1 ||
+                        (landingRow + landingCol) % 2 != 1) continue
+                    val middleSquare = middleRow * 8 + middleCol
+                    val landingSquare = landingRow * 8 + landingCol
+                    val middlePiece = occupied[middleSquare]
+                    if (middlePiece != null && middlePiece.side != side && landingSquare !in occupied) {
+                        // Захват возможен в обе стороны; для шашки обычный ход только вперёд.
+                        captures += piece to landingSquare
+                    } else if (middlePiece == null && landingSquare !in occupied &&
+                        (piece.king || dr == side)) {
+                        quiet += piece to middleSquare
                     }
                 }
             }
