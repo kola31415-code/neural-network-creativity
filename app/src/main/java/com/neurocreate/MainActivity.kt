@@ -28,12 +28,23 @@ class MainActivity : ComponentActivity() {
     private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
         val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             ?: error("Не удалось открыть файл")
-        val rows = content.lineSequence().filter { it.isNotBlank() }.map { line ->
-            line.split(',', ';', '\t').map { it.trim().replace(',', '.').toDouble() }
-        }.toList()
+        require(content.length <= 5_000_000) { "Файл слишком большой (максимум 5 МБ)" }
+        val rows = content.removePrefix("\uFEFF").lineSequence()
+            .filter { it.isNotBlank() }
+            .take(100_001)
+            .map { line ->
+                line.trim().split(',', ';', '\t').map { cell ->
+                    cell.trim().toDoubleOrNull()
+                        ?: error("CSV содержит нечисловое значение: $cell")
+                }
+            }.toList()
         require(rows.isNotEmpty()) { "Файл пуст" }
+        require(rows.size <= 100_000) { "Слишком много строк (максимум 100 000)" }
         val width = rows.first().size
-        require(width >= 2 && rows.all { it.size == width }) { "В CSV должны быть одинаковые числовые строки и минимум два столбца" }
+        require(width >= 2 && rows.all { it.size == width }) {
+            "В CSV должны быть одинаковые числовые строки и минимум два столбца"
+        }
+        require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
     }
 }
@@ -62,7 +73,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             try {
                 dataset = importCsv(uri)
                 datasetName = "Импортированный CSV"
-                status = "Загружено примеров: \${dataset.size}"
+                status = "Загружено примеров: ${dataset.size}"
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Не удалось прочитать CSV"
@@ -174,25 +185,35 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("Эпоха: $progress / $totalEpochs")
-                    Text("Loss: \${"%.6f".format(loss)}")
+                    Text("Loss: ${"%.6f".format(loss)}")
                     Button(
                         enabled = !isTraining,
                         onClick = {
-                            val layerSizes = architecture.split(',').mapNotNull { it.trim().toIntOrNull() }
-                            val epochCount = epochsText.toIntOrNull()?.coerceIn(1, 100_000) ?: 1000
-                            val learningRate = rateText.toDoubleOrNull()
-                            if (layerSizes.isEmpty() || layerSizes.any { it !in 1..512 } ||
-                                learningRate == null || learningRate <= 0.0 || dataset.isEmpty()
+                            val layerTokens = architecture.split(',')
+                            val layerSizes = layerTokens.map { it.trim().toIntOrNull() }
+                            val epochCount = epochsText.toIntOrNull()
+                            val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
+                            if (layerTokens.isEmpty() || layerSizes.any { it == null } ||
+                                layerSizes.any { it !in 1..512 } ||
+                                epochCount == null || epochCount !in 1..100_000 ||
+                                learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
+                                dataset.isEmpty()
                             ) {
-                                errorMessage = "Проверь архитектуру, скорость обучения и набор данных."
+                                errorMessage = "Проверь слои (например 16,8), эпохи (1–100 000) и скорость обучения (0.000001–1)."
                                 return@Button
                             }
-                            if (dataset.any { it.first.size != dataset.first().first.size || it.second.size != dataset.first().second.size }) {
-                                errorMessage = "Размерность примеров в наборе данных не совпадает."
+                            val validLayers = layerSizes.filterNotNull()
+                            if (dataset.any {
+                                    it.first.size != dataset.first().first.size ||
+                                        it.second.size != dataset.first().second.size ||
+                                        it.first.any { value -> !value.isFinite() } ||
+                                        it.second.any { value -> !value.isFinite() }
+                                }) {
+                                errorMessage = "Размерность или значения примеров в наборе данных некорректны."
                                 return@Button
                             }
                             val dataSnapshot = dataset.toList()
-                            val config = TrainingConfig(layerSizes, epochCount, learningRate, optimizer, activation)
+                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
                             isTraining = true
                             progress = 0
                             loss = 0.0
@@ -247,12 +268,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     if (history.isEmpty()) {
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
-                        Text("Последний Loss: \${"%.6f".format(history.last().loss)}")
+                        Text("Последний Loss: ${"%.6f".format(history.last().loss)}")
                         Text("График ошибки")
                         LossChart(history)
                         Text("Предсказания на обучающих данных", style = MaterialTheme.typography.titleMedium)
                         predictions.forEachIndexed { index, output ->
-                            Text("\${index + 1}. \${output.joinToString { "%.4f".format(it) }}")
+                            Text("${index + 1}. ${output.joinToString { "%.4f".format(it) }}")
                         }
                     }
                 }
