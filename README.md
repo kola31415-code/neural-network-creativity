@@ -19,3 +19,7 @@ CNN/RNN/LSTM/Transformer, обработка изображений и текс�
 Открой проект в Android Studio с JDK 17 и Android SDK 36 и собери модуль app.
 
 Импортированные данные и обучение остаются на устройстве.
+
+
+## Build pipeline
+GitHub Actions builds a debug APK on pushes to the main branch. The workflow installs Android SDK 36 and uses JDK 17.
