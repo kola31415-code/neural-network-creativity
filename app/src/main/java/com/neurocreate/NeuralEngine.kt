@@ -5,7 +5,7 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.random.Random
 
-enum class Optimizer { SGD, MOMENTUM, ADAM, RMSPROP, ADAGRAD }
+enum class Optimizer { SGD, MOMENTUM, ADAM, ADAMW, NADAM, RMSPROP, ADAGRAD, ADADELTA, LION }
 enum class Activation { RELU, SIGMOID, TANH, LINEAR }
 
 data class TrainingConfig(
@@ -39,6 +39,8 @@ class DenseNetwork(
     private val vW = mutableListOf<Array<DoubleArray>>()
     private val mB = mutableListOf<DoubleArray>()
     private val vB = mutableListOf<DoubleArray>()
+    private val sW = mutableListOf<Array<DoubleArray>>()
+    private val sB = mutableListOf<DoubleArray>()
     private var step = 0
 
     init {
@@ -55,6 +57,8 @@ class DenseNetwork(
             vW += Array(fanOut) { DoubleArray(fanIn) }
             mB += DoubleArray(fanOut)
             vB += DoubleArray(fanOut)
+            sW += Array(fanOut) { DoubleArray(fanIn) }
+            sB += DoubleArray(fanOut)
         }
     }
 
@@ -161,32 +165,43 @@ class DenseNetwork(
         val beta1 = 0.9
         val beta2 = 0.999
 
-        fun update(g: Double, m: DoubleArray, v: DoubleArray, index: Int): Double = when (config.optimizer) {
-            Optimizer.SGD -> g
-            Optimizer.MOMENTUM -> {
-                m[index] = 0.9 * m[index] + g
-                m[index]
+        fun update(g: Double, m: DoubleArray, v: DoubleArray, acc: DoubleArray, index: Int): Double =
+            when (config.optimizer) {
+                Optimizer.SGD -> g
+                Optimizer.MOMENTUM -> { m[index] = 0.9 * m[index] + g; m[index] }
+                Optimizer.ADAM, Optimizer.ADAMW -> {
+                    m[index] = beta1 * m[index] + (1.0 - beta1) * g
+                    v[index] = beta2 * v[index] + (1.0 - beta2) * g * g
+                    (m[index] / (1.0 - beta1.pow(step.toDouble()))) /
+                        (kotlin.math.sqrt(v[index] / (1.0 - beta2.pow(step.toDouble()))) + 1e-8)
+                }
+                Optimizer.NADAM -> {
+                    m[index] = beta1 * m[index] + (1.0 - beta1) * g
+                    v[index] = beta2 * v[index] + (1.0 - beta2) * g * g
+                    val mHat = (beta1 * m[index] + (1.0 - beta1) * g) / (1.0 - beta1.pow(step.toDouble()))
+                    val vHat = v[index] / (1.0 - beta2.pow(step.toDouble()))
+                    mHat / (kotlin.math.sqrt(vHat) + 1e-8)
+                }
+                Optimizer.RMSPROP -> { v[index] = 0.99 * v[index] + 0.01 * g * g; g / (kotlin.math.sqrt(v[index]) + 1e-8) }
+                Optimizer.ADAGRAD -> { v[index] += g * g; g / (kotlin.math.sqrt(v[index]) + 1e-8) }
+                Optimizer.ADADELTA -> {
+                    v[index] = 0.95 * v[index] + 0.05 * g * g
+                    val delta = kotlin.math.sqrt(acc[index] + 1e-6) / kotlin.math.sqrt(v[index] + 1e-6) * g
+                    acc[index] = 0.95 * acc[index] + 0.05 * delta * delta
+                    delta
+                }
+                Optimizer.LION -> {
+                    val direction = kotlin.math.sign(0.9 * m[index] + 0.1 * g)
+                    m[index] = 0.99 * m[index] + 0.01 * g
+                    direction
+                }
             }
-            Optimizer.ADAM -> {
-                m[index] = beta1 * m[index] + (1.0 - beta1) * g
-                v[index] = beta2 * v[index] + (1.0 - beta2) * g * g
-                (m[index] / (1.0 - beta1.pow(step.toDouble()))) /
-                    (kotlin.math.sqrt(v[index] / (1.0 - beta2.pow(step.toDouble()))) + 1e-8)
-            }
-            Optimizer.RMSPROP -> {
-                v[index] = 0.99 * v[index] + 0.01 * g * g
-                g / (kotlin.math.sqrt(v[index]) + 1e-8)
-            }
-            Optimizer.ADAGRAD -> {
-                v[index] += g * g
-                g / (kotlin.math.sqrt(v[index]) + 1e-8)
-            }
-        }
 
         for (l in weights.indices) {
             for (j in weights[l].indices) {
                 val gb = gB[l][j] / count
-                biases[l][j] -= lr * update(gb, mB[l], vB[l], j)
+                val biasUpdate = update(gb, mB[l], vB[l], sB[l], j)
+                biases[l][j] -= lr * biasUpdate
                 for (i in weights[l][j].indices) {
                     val g = gW[l][j][i] / count
                     weights[l][j][i] -= lr * update(g, mW[l][j], vW[l][j], i)
