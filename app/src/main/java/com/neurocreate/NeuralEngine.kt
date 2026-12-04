@@ -17,7 +17,14 @@ data class TrainingConfig(
 )
 
 data class TrainingPoint(val epoch: Int, val loss: Double)
-data class TrainingResult(val history: List<TrainingPoint>, val predictions: List<DoubleArray>)
+data class TrainingResult(val history: List<TrainingPoint>, val predictions: List<DoubleArray>, val expected: List<DoubleArray>)
+
+enum class ArithmeticOperation { ADD, SUBTRACT, MULTIPLY, DIVIDE }
+data class CalculatorDataset(
+    val training: List<Pair<DoubleArray, DoubleArray>>,
+    val validation: List<Pair<DoubleArray, DoubleArray>>,
+    val outputScale: Double
+)
 
 class DenseNetwork(
     inputSize: Int,
@@ -81,12 +88,17 @@ class DenseNetwork(
         inputs: List<DoubleArray>,
         targets: List<DoubleArray>,
         epochs: Int,
-        onProgress: (Int, Double) -> Unit
+        onProgress: (Int, Double) -> Unit,
+        validationInputs: List<DoubleArray> = inputs,
+        validationTargets: List<DoubleArray> = targets
     ): TrainingResult {
         require(inputs.isNotEmpty() && inputs.size == targets.size)
         require(epochs in 1..100_000)
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
+        require(validationInputs.size == validationTargets.size)
+        require(validationInputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
+        require(validationTargets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
         val batchSize = minOf(16, inputs.size)
         val totalEpochs = epochs.coerceIn(1, 100_000)
@@ -140,7 +152,7 @@ class DenseNetwork(
                 onProgress(epoch, epochLoss)
             }
         }
-        return TrainingResult(history, inputs.map { predict(it) })
+        return TrainingResult(history, validationInputs.map { predict(it) }, validationTargets)
     }
 
     private fun applyGradients(gW: List<Array<DoubleArray>>, gB: List<DoubleArray>, count: Int) {
@@ -198,4 +210,30 @@ object ExampleData {
         doubleArrayOf(1.0, 0.0) to doubleArrayOf(0.0),
         doubleArrayOf(1.0, 1.0) to doubleArrayOf(1.0)
     )
+
+    fun calculator(operation: ArithmeticOperation, trainingCount: Int = 512, validationCount: Int = 64): CalculatorDataset {
+        val scale = when (operation) {
+            ArithmeticOperation.ADD, ArithmeticOperation.SUBTRACT -> 20.0
+            ArithmeticOperation.MULTIPLY -> 100.0
+            ArithmeticOperation.DIVIDE -> 20.0
+        }
+        fun make(count: Int, seed: Int): List<Pair<DoubleArray, DoubleArray>> {
+            val random = Random(seed)
+            return List(count) {
+                val a = random.nextDouble(-10.0, 10.0)
+                val b = if (operation == ArithmeticOperation.DIVIDE) {
+                    val magnitude = random.nextDouble(0.5, 10.0)
+                    if (random.nextBoolean()) magnitude else -magnitude
+                } else random.nextDouble(-10.0, 10.0)
+                val result = when (operation) {
+                    ArithmeticOperation.ADD -> a + b
+                    ArithmeticOperation.SUBTRACT -> a - b
+                    ArithmeticOperation.MULTIPLY -> a * b
+                    ArithmeticOperation.DIVIDE -> a / b
+                }
+                doubleArrayOf(a / 10.0, b / 10.0) to doubleArrayOf(result / scale)
+            }
+        }
+        return CalculatorDataset(make(trainingCount, 101), make(validationCount, 202), scale)
+    }
 }
