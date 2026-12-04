@@ -10,7 +10,7 @@ object CheckersData {
     private data class Piece(val square: Int, val side: Int, val king: Boolean)
     private data class Move(val piece: Piece, val destination: Int, val capturedSquare: Int? = null)
 
-    fun generate(trainingCount: Int = 1200, validationCount: Int = 160): CalculatorDataset {
+    fun generate(trainingCount: Int = 600, validationCount: Int = 120): CalculatorDataset {
         require(trainingCount in 1..20_000 && validationCount in 1..5_000)
 
         fun initial(): MutableList<Piece> = buildList {
