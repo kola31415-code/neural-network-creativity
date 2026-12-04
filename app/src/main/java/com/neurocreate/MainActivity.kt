@@ -60,6 +60,11 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var activation by remember { mutableStateOf(Activation.RELU) }
     var dataset by remember { mutableStateOf(ExampleData.xor()) }
     var datasetName by remember { mutableStateOf("XOR — пример") }
+    var validationDataset by remember { mutableStateOf(emptyList<Pair<DoubleArray, DoubleArray>>()) }
+    var calculatorOperation by remember { mutableStateOf(ArithmeticOperation.ADD) }
+    var calculatorScale by remember { mutableDoubleStateOf(20.0) }
+    var resultScale by remember { mutableDoubleStateOf(1.0) }
+    var resultIsCalculator by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
     var status by remember { mutableStateOf("Готово к обучению") }
@@ -73,6 +78,8 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             try {
                 dataset = importCsv(uri)
                 datasetName = "Импортированный CSV"
+                validationDataset = emptyList()
+                resultIsCalculator = false
                 status = "Загружено примеров: ${dataset.size}"
                 errorMessage = null
             } catch (e: Exception) {
@@ -143,18 +150,31 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     Text("Обучающие данные", style = MaterialTheme.typography.titleMedium)
                     Text("Выбранный набор: $datasetName")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        var selectedExample by remember { mutableStateOf("XOR") }
                         FilterChip(
-                            selected = selectedExample == "XOR",
-                            onClick = { selectedExample = "XOR"; dataset = ExampleData.xor(); datasetName = "XOR — пример" },
+                            selected = datasetName.startsWith("XOR"),
+                            onClick = { dataset = ExampleData.xor(); validationDataset = emptyList(); datasetName = "XOR — логическая задача" },
                             label = { Text("XOR") }
                         )
                         FilterChip(
-                            selected = selectedExample == "AND",
-                            onClick = { selectedExample = "AND"; dataset = ExampleData.and(); datasetName = "AND — пример" },
+                            selected = datasetName.startsWith("AND"),
+                            onClick = { dataset = ExampleData.and(); validationDataset = emptyList(); datasetName = "AND — логическая задача" },
                             label = { Text("AND") }
                         )
                     }
+                    Text("Калькулятор: выбери арифметическую операцию")
+                    EnumDropdown("Операция", calculatorOperation, ArithmeticOperation.entries) { calculatorOperation = it }
+                    OutlinedButton(
+                        onClick = {
+                            val generated = ExampleData.calculator(calculatorOperation)
+                            dataset = generated.training
+                            validationDataset = generated.validation
+                            calculatorScale = generated.outputScale
+                            datasetName = "Калькулятор — ${calculatorOperation.name.lowercase()}"
+                            status = "Создано 512 обучающих и 64 проверочных примера"
+                            resultIsCalculator = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Создать данные калькулятора") }
                     OutlinedButton(
                         onClick = { picker.launch(arrayOf("text/*", "text/csv", "application/vnd.ms-excel")) },
                         modifier = Modifier.fillMaxWidth()
@@ -213,6 +233,9 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 return@Button
                             }
                             val dataSnapshot = dataset.toList()
+                            val validationSnapshot = if (validationDataset.isEmpty()) dataSnapshot else validationDataset.toList()
+                            val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
+                            val calculatorMode = datasetName.startsWith("Калькулятор")
                             val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
                             isTraining = true
                             progress = 0
@@ -231,14 +254,19 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                         network.train(
                                             dataSnapshot.map { it.first },
                                             dataSnapshot.map { it.second },
-                                            epochCount
-                                        ) { epoch, currentLoss ->
-                                            launch(Dispatchers.Main) {
-                                                progress = epoch
-                                                loss = currentLoss
-                                            }
-                                        }
+                                            epochCount,
+                                            { epoch, currentLoss ->
+                                                launch(Dispatchers.Main) {
+                                                    progress = epoch
+                                                    loss = currentLoss
+                                                }
+                                            },
+                                            validationSnapshot.map { it.first },
+                                            validationSnapshot.map { it.second }
+                                        )
                                     }
+                                    resultScale = activeScale
+                                    resultIsCalculator = calculatorMode
                                     history = result.history
                                     predictions = result.predictions
                                     status = "Обучение завершено"
@@ -271,9 +299,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         Text("Последний Loss: ${"%.6f".format(history.last().loss)}")
                         Text("График ошибки")
                         LossChart(history)
-                        Text("Предсказания на обучающих данных", style = MaterialTheme.typography.titleMedium)
-                        predictions.forEachIndexed { index, output ->
-                            Text("${index + 1}. ${output.joinToString { "%.4f".format(it) }}")
+                        Text(
+                            if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        predictions.take(12).forEachIndexed { index, output ->
+                            Text("${index + 1}. Выход сети: ${"%.4f".format(output.firstOrNull()?.times(resultScale) ?: 0.0)}")
                         }
                     }
                 }
