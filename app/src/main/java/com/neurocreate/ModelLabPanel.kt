@@ -19,6 +19,7 @@ private data class ModelScore(val name: String, val mae: Double)
 private data class ExperimentScore(val label: String, val mae: Double, val network: DenseNetwork)
 private const val DEFAULT_LAB_DATA = "0,0,0\n0,1,1\n1,0,1\n1,1,0"
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: () -> Unit) {
     val context = LocalContext.current
