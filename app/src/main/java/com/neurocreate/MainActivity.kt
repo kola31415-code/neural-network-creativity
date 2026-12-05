@@ -95,7 +95,9 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
     var continueExistingModel by remember { mutableStateOf(false) }
     var trainingJob by remember { mutableStateOf<Job?>(null) }
+    var modelName by remember { mutableStateOf("Моя нейросеть") }
     val context = LocalContext.current
+    var savedModels by remember { mutableStateOf(SavedNetworkStore.list(context)) }
     val scope = rememberCoroutineScope()
     val modelExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val model = trainedNetwork
@@ -168,11 +170,11 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ", "Шашки").forEachIndexed { index, label ->
+                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ", "Шашки", "Мои сети").forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = page == index,
                             onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁", "✦", "♟")[index]) },
+                            icon = { Text(listOf("⚙", "▶", "⌁", "✦", "♟", "▦")[index]) },
                             label = { Text(label) }
                         )
                     }
