@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,8 +16,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,6 +62,8 @@ class MainActivity : ComponentActivity() {
         require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
     }
+
+
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,6 +73,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
     var rateText by remember { mutableStateOf("0.03") }
+    var batchText by remember { mutableStateOf("16") }
     var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
     var activation by remember { mutableStateOf(Activation.RELU) }
     var dataset by remember { mutableStateOf(ExampleData.xor()) }
@@ -73,6 +83,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var calculatorScale by remember { mutableDoubleStateOf(20.0) }
     var resultScale by remember { mutableDoubleStateOf(1.0) }
     var resultIsCalculator by remember { mutableStateOf(false) }
+    var hasIndependentValidation by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
     var status by remember { mutableStateOf("Готово к обучению") }
@@ -81,13 +92,60 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var predictions by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var expectedValues by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
+    var continueExistingModel by remember { mutableStateOf(false) }
+    var trainingJob by remember { mutableStateOf<Job?>(null) }
+    var modelName by remember { mutableStateOf("Моя нейросеть") }
+    val context = LocalContext.current
+    var savedModels by remember { mutableStateOf(SavedNetworkStore.list(context)) }
     val scope = rememberCoroutineScope()
+    val modelExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val model = trainedNetwork
+        if (uri != null && model != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use(model::writeTo) ?: error("Не удалось создать файл")
+            }.onFailure { errorMessage = it.message ?: "Не удалось сохранить модель" }
+        }
+    }
+    val modelImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 64 * 1024 * 1024) { "Файл модели слишком большой (максимум 64 МБ)" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: error("Не удалось открыть файл модели")
+                DenseNetwork.readFrom(bytes.inputStream())
+            }.onSuccess { model ->
+                trainedNetwork = model
+                continueExistingModel = true
+                architecture = model.config.hiddenLayers.joinToString(",")
+                epochsText = model.config.epochs.toString()
+                rateText = model.config.learningRate.toString()
+                batchText = model.config.batchSize.toString()
+                optimizer = model.config.optimizer
+                activation = model.config.activation
+                status = "Модель импортирована. Можно продолжить обучение на совместимом наборе данных."
+                page = 2
+            }.onFailure { errorMessage = it.message ?: "Не удалось загрузить модель" }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
-                dataset = importCsv(uri)
-                datasetName = "Импортированный CSV"
-                validationDataset = emptyList()
+                val imported = importCsv(uri).shuffled(kotlin.random.Random(42))
+                val split = if (imported.size >= 5) (imported.size * 0.8).toInt().coerceIn(1, imported.lastIndex) else imported.size
+                dataset = imported.take(split)
+                validationDataset = imported.drop(split)
+                datasetName = "Импортированный CSV (80/20)"
                 resultIsCalculator = false
                 status = "Загружено примеров: ${dataset.size}"
                 errorMessage = null
@@ -112,11 +170,11 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
+                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ", "Шашки", "Мои сети").forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = page == index,
                             onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
+                            icon = { Text(listOf("⚙", "▶", "⌁", "✦", "♟", "▦")[index]) },
                             label = { Text(label) }
                         )
                     }
@@ -139,6 +197,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    val previewLayers = architecture.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..256 }.take(8)
+                    val inputNeurons = dataset.firstOrNull()?.first?.size ?: 2
+                    val outputNeurons = dataset.firstOrNull()?.second?.size ?: 1
+                    NeuralArchitecturePreview(inputNeurons, previewLayers, outputNeurons)
+                    val layerCounts = listOf(inputNeurons) + previewLayers + outputNeurons
+                    val parameterCountPreview = layerCounts.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }
+                    Text("Слои: ${layerCounts.joinToString(" → ")} · параметров: $parameterCountPreview", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = epochsText,
                         onValueChange = { epochsText = it.filter(Char::isDigit).take(6) },
@@ -150,6 +215,14 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         value = rateText,
                         onValueChange = { rateText = it },
                         label = { Text("Скорость обучения") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = batchText,
+                        onValueChange = { batchText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Размер мини-пакета (batch size)") },
+                        supportingText = { Text("Сколько примеров сеть обрабатывает за один шаг") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -168,6 +241,16 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             selected = datasetName.startsWith("AND"),
                             onClick = { dataset = ExampleData.and(); validationDataset = emptyList(); datasetName = "AND — логическая задача" },
                             label = { Text("AND") }
+                        )
+                        FilterChip(
+                            selected = datasetName.startsWith("OR"),
+                            onClick = { dataset = ExampleData.or(); validationDataset = emptyList(); datasetName = "OR — логическая задача" },
+                            label = { Text("OR") }
+                        )
+                        FilterChip(
+                            selected = datasetName.startsWith("NAND"),
+                            onClick = { dataset = ExampleData.nand(); validationDataset = emptyList(); datasetName = "NAND — логическая задача" },
+                            label = { Text("NAND") }
                         )
                     }
                     FilterChip(
@@ -228,7 +311,14 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("Эпоха: $progress / $totalEpochs")
-                    Text("Loss: ${"%.6f".format(loss)}")
+                    Text("Train Loss: ${"%.6f".format(loss)}")
+                    history.lastOrNull()?.let { Text("Validation Loss: ${"%.6f".format(it.validationLoss)} · Validation MAE: ${"%.6f".format(it.validationMae)}") }
+                    if (trainedNetwork != null) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = continueExistingModel, onCheckedChange = { continueExistingModel = it })
+                            Text("Продолжить обучение загруженной модели")
+                        }
+                    }
                     Button(
                         enabled = !isTraining,
                         onClick = {
@@ -236,13 +326,15 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val layerSizes = layerTokens.map { it.trim().toIntOrNull() }
                             val epochCount = epochsText.toIntOrNull()
                             val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
+                            val batchSize = batchText.toIntOrNull()
                             if (layerTokens.size !in 1..8 || layerSizes.any { it == null } ||
                                 layerSizes.any { it == null || it !in 1..256 } ||
                                 epochCount == null || epochCount !in 1..100_000 ||
                                 learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
+                                batchSize == null || batchSize !in 1..512 ||
                                 dataset.isEmpty()
                             ) {
-                                errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000) и скорость обучения (0.000001–1)."
+                                errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000), скорость обучения (0.000001–1) и batch size (1–512)."
                                 return@Button
                             }
                             val validLayers = layerSizes.filterNotNull()
@@ -257,6 +349,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val dataSnapshot = dataset.toList()
                             val validationSnapshot = if (validationDataset.isEmpty()) dataSnapshot else validationDataset.toList()
+                            hasIndependentValidation = validationDataset.isNotEmpty()
                             val inputCount = dataSnapshot.first().first.size
                             val outputCount = dataSnapshot.first().second.size
                             val layerShape = listOf(inputCount.toLong()) + layerSizes.filterNotNull().map { it.toLong() } + outputCount.toLong()
@@ -271,22 +364,21 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
-                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
+                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation, batchSize)
                             isTraining = true
                             progress = 0
                             loss = 0.0
                             history = emptyList()
                             errorMessage = null
                             status = "Идёт обучение на устройстве…"
-                            scope.launch {
+                            val reusableNetwork = if (continueExistingModel) trainedNetwork else null
+                            trainingJob = scope.launch {
                                 try {
-                                    val result = withContext(Dispatchers.Default) {
-                                        val network = DenseNetwork(
-                                            dataSnapshot.first().first.size,
-                                            dataSnapshot.first().second.size,
-                                            config
-                                        )
-                                        network.train(
+                                    val trained = withContext(Dispatchers.Default) {
+                                        val workerContext = currentCoroutineContext()
+                                        val network = reusableNetwork?.takeIf { it.inputSize == dataSnapshot.first().first.size && it.outputSize == dataSnapshot.first().second.size && it.config.copy(epochs = epochCount) == config }
+                                            ?: DenseNetwork(dataSnapshot.first().first.size, dataSnapshot.first().second.size, config)
+                                        val result = network.train(
                                             dataSnapshot.map { it.first },
                                             dataSnapshot.map { it.second },
                                             epochCount,
@@ -297,9 +389,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                                 }
                                             },
                                             validationSnapshot.map { it.first },
-                                            validationSnapshot.map { it.second }
+                                            validationSnapshot.map { it.second },
+                                            ensureActive = { workerContext.ensureActive() }
                                         )
+                                        network to result
                                     }
+                                    trainedNetwork = trained.first
+                                    val result = trained.second
                                     resultScale = activeScale
                                     resultIsCalculator = calculatorMode
                                     history = result.history
@@ -307,16 +403,20 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     expectedValues = result.expected
                                     status = "Обучение завершено"
                                     page = 2
+                                } catch (e: CancellationException) {
+                                    status = "Обучение отменено"
                                 } catch (e: Exception) {
                                     errorMessage = e.message ?: "Ошибка обучения"
                                     status = "Обучение остановлено"
                                 } finally {
                                     isTraining = false
+                                    trainingJob = null
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (isTraining) "Обучение…" else "Начать обучение") }
+                    if (isTraining) OutlinedButton(onClick = { trainingJob?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text(
                         "Важно: длительное обучение расходует заряд и нагревает телефон. Начинай с небольших наборов данных и архитектур.",
@@ -324,16 +424,35 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         color = Color.LightGray
                     )
                 }
-                else -> Column(
+                2 -> Column(
                     Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("Результаты", style = MaterialTheme.typography.headlineSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
+                        OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
+                    }
+                    if (trainedNetwork != null) {
+                        OutlinedTextField(value = modelName, onValueChange = { modelName = it.take(60) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Button(onClick = {
+                            runCatching { SavedNetworkStore.save(context, modelName, trainedNetwork!!) }
+                                .onSuccess {
+                                    savedModels = SavedNetworkStore.list(context)
+                                    status = "Модель сохранена в «Мои сети»"
+                                    errorMessage = null
+                                }
+                                .onFailure { errorMessage = it.message ?: "Не удалось сохранить модель" }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить в мои нейросети") }
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (history.isEmpty()) {
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
-                        Text("Последний Loss: ${"%.6f".format(history.last().loss)}")
-                        Text("График ошибки")
+                        Text("Train Loss: ${"%.6f".format(history.last().loss)}")
+                        Text("${if (hasIndependentValidation) "Validation Loss" else "Контрольный Loss (тот же набор)"}: ${"%.6f".format(history.last().validationLoss)}")
+                        Text("Контрольный MAE: ${"%.6f".format(history.last().validationMae * resultScale)}")
+                        Text("График ошибки: фиолетовый — обучение, бирюзовый — проверка")
                         LossChart(history)
                         Text(
                             if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
@@ -355,7 +474,65 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         }
                     }
                 }
+                3 -> LocalChatScreen(modifier = Modifier.padding(padding))
+                4 -> CheckersScreen(modifier = Modifier.padding(padding))
+                5 -> SavedModelsScreen(
+                    modifier = Modifier.padding(padding),
+                    entries = savedModels,
+                    onOpen = { entry, model ->
+                        trainedNetwork = model
+                        modelName = entry.name
+                        continueExistingModel = true
+                        architecture = model.config.hiddenLayers.joinToString(",")
+                        epochsText = model.config.epochs.toString()
+                        rateText = model.config.learningRate.toString()
+                        batchText = model.config.batchSize.toString()
+                        optimizer = model.config.optimizer
+                        activation = model.config.activation
+                        history = emptyList()
+                        predictions = emptyList()
+                        expectedValues = emptyList()
+                        status = "Загружена модель. Можно экспортировать или продолжить обучение."
+                        page = 2
+                    },
+                    onDelete = { entry ->
+                        SavedNetworkStore.delete(context, entry)
+                        savedModels = SavedNetworkStore.list(context)
+                    }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun NeuralArchitecturePreview(inputCount: Int, hidden: List<Int>, outputCount: Int) {
+    val layers = listOf("Вход" to inputCount) + hidden.mapIndexed { index, count -> "Слой ${index + 1}" to count } + ("Выход" to outputCount)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Схема нейросети", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                layers.forEachIndexed { index, layer ->
+                    Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(layer.first, style = MaterialTheme.typography.labelSmall)
+                        Text("${layer.second} нейр.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF54D6C7))
+                        repeat(minOf(layer.second, 8)) {
+                            Box(Modifier.size(16.dp).background(
+                                if (index == 0) Color(0xFF54D6C7) else if (index == layers.lastIndex) Color(0xFFFFC66D) else Color(0xFF9B8CFF),
+                                androidx.compose.foundation.shape.CircleShape
+                            ))
+                        }
+                        if (layer.second > 8) Text("…", color = Color.LightGray)
+                    }
+                    if (index < layers.lastIndex) {
+                        Text("→", modifier = Modifier.padding(top = 34.dp), color = Color.LightGray)
+                    }
+                }
+            }
+            Text("Каждый слой соединён со следующим. Число кружков на схеме ограничено для удобства отображения.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
         }
     }
 }
@@ -392,15 +569,19 @@ private fun <T : Enum<T>> EnumDropdown(
 private fun LossChart(points: List<TrainingPoint>) {
     Canvas(Modifier.fillMaxWidth().height(180.dp)) {
         if (points.size < 2) return@Canvas
-        val maxLoss = points.maxOf { it.loss }.coerceAtLeast(1e-9)
-        val minLoss = points.minOf { it.loss }
+        val minLoss = minOf(points.minOf { it.loss }, points.minOf { it.validationLoss })
+        val maxLoss = maxOf(points.maxOf { it.loss }, points.maxOf { it.validationLoss }).coerceAtLeast(minLoss + 1e-9)
         val range = (maxLoss - minLoss).coerceAtLeast(1e-9)
-        val path = androidx.compose.ui.graphics.Path()
-        points.forEachIndexed { index, point ->
-            val x = size.width * index / (points.size - 1)
-            val y = size.height * (1.0 - (point.loss - minLoss) / range)
-            if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+        fun makePath(value: (TrainingPoint) -> Double): androidx.compose.ui.graphics.Path {
+            val path = androidx.compose.ui.graphics.Path()
+            points.forEachIndexed { index, point ->
+                val x = size.width * index / (points.size - 1)
+                val y = size.height * (1.0 - (value(point) - minLoss) / range)
+                if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+            }
+            return path
         }
-        drawPath(path, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+        drawPath(makePath { it.loss }, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+        drawPath(makePath { it.validationLoss }, Color(0xFF54D6C7), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
     }
 }

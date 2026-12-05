@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
 permissions:
   contents: read
 jobs:
@@ -10,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify app has no network access
+        run: bash scripts/check-offline.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
