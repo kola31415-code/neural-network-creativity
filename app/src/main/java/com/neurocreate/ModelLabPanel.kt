@@ -213,6 +213,7 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
         }
         message?.let { Text(it, color = if (it.contains("ошиб", true) || it.contains("некоррект", true)) MaterialTheme.colorScheme.error else Color(0xFF54D6C7)) }
     }
+    AdvancedResearchPanel(entries, rowsText, onModelsChanged)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
