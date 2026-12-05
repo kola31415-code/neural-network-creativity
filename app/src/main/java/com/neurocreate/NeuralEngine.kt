@@ -216,6 +216,10 @@ class DenseNetwork(
         return (squaredError / count) to (absoluteError / count)
     }
 
+    /** Defensive copy for model inspection and weight visualizations. */
+    fun weightMatricesSnapshot(): List<Array<DoubleArray>> =
+        weights.map { layer -> Array(layer.size) { row -> layer[row].copyOf() } }
+
     fun writeTo(output: OutputStream) {
         val data = DataOutputStream(output)
         data.writeInt(MODEL_MAGIC); data.writeInt(MODEL_VERSION)
