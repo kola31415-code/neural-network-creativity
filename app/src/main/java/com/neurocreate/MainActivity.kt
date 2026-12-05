@@ -264,11 +264,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val layerSizes = layerTokens.map { it.trim().toIntOrNull() }
                             val epochCount = epochsText.toIntOrNull()
                             val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
+                            val batchSize = batchText.toIntOrNull()
                             if (layerTokens.size !in 1..8 || layerSizes.any { it == null } ||
                                 layerSizes.any { it == null || it !in 1..256 } ||
                                 epochCount == null || epochCount !in 1..100_000 ||
                                 learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
-                                batchText.toIntOrNull() !in 1..512 ||
+                                batchSize == null || batchSize !in 1..512 ||
                                 dataset.isEmpty()
                             ) {
                                 errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000), скорость обучения (0.000001–1) и batch size (1–512)."
@@ -300,7 +301,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
-                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation, batchText.toInt())
+                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation, batchSize)
                             isTraining = true
                             progress = 0
                             loss = 0.0
