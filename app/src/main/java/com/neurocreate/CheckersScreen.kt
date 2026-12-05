@@ -103,7 +103,7 @@ private object DraughtsEngine {
     fun aiMove(board: IntArray): IntArray {
         val options = allMoves(board, -1)
         if (options.isEmpty()) return board
-        val best = options.maxByOrNull { search(apply(board, it, -1), 1, 4, Int.MIN_VALUE + 1, Int.MAX_VALUE) }!!
+        val best = options.minByOrNull { search(apply(board, it, -1), 1, 4, Int.MIN_VALUE + 1, Int.MAX_VALUE) }!!
         return apply(board, best, -1)
     }
     fun winner(board: IntArray): Int? {
