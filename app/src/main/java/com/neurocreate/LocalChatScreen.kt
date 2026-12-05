@@ -26,6 +26,7 @@ private data class StoredLine(val role: String, val text: String)
 
 private class OfflineChatStore(context: Context) {
     private val prefs = context.getSharedPreferences("offline_chat_v2", Context.MODE_PRIVATE)
+    private val key by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { secretKey() }
 
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -45,7 +46,7 @@ private class OfflineChatStore(context: Context) {
 
     private fun encrypt(value: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val payload = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         return "enc:" + Base64.encodeToString(payload, Base64.NO_WRAP)
     }
@@ -60,7 +61,7 @@ private class OfflineChatStore(context: Context) {
         val iv = payload.copyOfRange(0, GCM_IV_BYTES)
         val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         return String(cipher.doFinal(encrypted), Charsets.UTF_8)
     }
 
