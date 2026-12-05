@@ -84,8 +84,8 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                 runCatching { validLayers() }.onSuccess { layers ->
                     val data = runCatching { parseDataset() }.getOrNull() ?: ExampleData.xor()
                     val sizes = listOf(data.first().first.size) + layers + data.first().second.size
-                    Text("Схема: \${sizes.joinToString(" → ")}")
-                    Text("Параметров: \${sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }}")
+                    Text("Схема: ${sizes.joinToString(" → ")}")
+                    Text("Параметров: ${sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }}")
                 }.onFailure { Text(it.message ?: "Проверь архитектуру", color = MaterialTheme.colorScheme.error) }
                 Button(onClick = {
                     runCatching {
@@ -114,7 +114,7 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                     runCatching {
                         val data = parseDataset()
                         prefs.edit().putString("dataset", rowsText).apply()
-                        "Сохранено примеров: \${data.size}; входных признаков: \${data.first().first.size}"
+                        "Сохранено примеров: ${data.size}; входных признаков: ${data.first().first.size}"
                     }.onSuccess { message = it }.onFailure { message = it.message ?: "Ошибка набора данных" }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Проверить и сохранить набор") }
                 Text("Набор хранится в закрытом хранилище приложения. Максимум 500 строк и 256 входных признаков.")
@@ -145,8 +145,8 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                 scores.forEachIndexed { index, score ->
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("\${index + 1}. \${score.name}", modifier = Modifier.weight(1f))
-                            Text("MAE \${"%.5f".format(score.mae)}", color = Color(0xFF54D6C7))
+                            Text("${index + 1}. ${score.name}", modifier = Modifier.weight(1f))
+                            Text("MAE ${"%.5f".format(score.mae)}", color = Color(0xFF54D6C7))
                         }
                     }
                 }
@@ -190,14 +190,14 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                 experiments.forEachIndexed { index, item ->
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
                         Column(Modifier.padding(12.dp)) {
-                            Text("\${index + 1}. \${item.label}")
-                            Text("Validation MAE: \${"%.6f".format(item.mae)}")
+                            Text("${index + 1}. ${item.label}")
+                            Text("Validation MAE: ${"%.6f".format(item.mae)}")
                         }
                     }
                 }
                 if (bestNetwork != null) {
                     Button(onClick = {
-                        runCatching { SavedNetworkStore.save(context, "Эксперимент · MAE \${"%.5f".format(bestMae)}", bestNetwork!!) }
+                        runCatching { SavedNetworkStore.save(context, "Эксперимент · MAE ${"%.5f".format(bestMae)}", bestNetwork!!) }
                             .onSuccess { onModelsChanged(); message = "Лучшая модель сохранена в галерею." }
                             .onFailure { message = it.message ?: "Не удалось сохранить модель" }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить лучший результат") }
