@@ -1,5 +1,10 @@
 package com.neurocreate
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CancellationException
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.pow
@@ -17,7 +22,7 @@ data class TrainingConfig(
     val batchSize: Int = 16
 )
 
-data class TrainingPoint(val epoch: Int, val loss: Double)
+data class TrainingPoint(val epoch: Int, val loss: Double, val validationLoss: Double, val validationMae: Double)
 data class TrainingResult(val history: List<TrainingPoint>, val predictions: List<DoubleArray>, val expected: List<DoubleArray>)
 
 enum class ArithmeticOperation { ADD, SUBTRACT, MULTIPLY, DIVIDE }
@@ -47,12 +52,17 @@ class DenseNetwork(
     init {
         require(inputSize in 1..256 && outputSize in 1..32)
         require(config.hiddenLayers.size in 1..8 && config.hiddenLayers.all { it in 1..256 })
+        require(config.learningRate.isFinite() && config.learningRate in 1e-6..1.0)
+        require(config.batchSize in 1..512)
         require(sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b } <= 500_000L)
         val random = Random(seed)
         for (l in 0 until sizes.lastIndex) {
             val fanIn = sizes[l]
             val fanOut = sizes[l + 1]
-            val scale = kotlin.math.sqrt(2.0 / fanIn)
+            val scale = when (config.activation) {
+                Activation.RELU -> kotlin.math.sqrt(2.0 / fanIn)
+                Activation.SIGMOID, Activation.TANH, Activation.LINEAR -> kotlin.math.sqrt(2.0 / (fanIn + fanOut))
+            }
             weights += Array(fanOut) { DoubleArray(fanIn) { (random.nextDouble() * 2.0 - 1.0) * scale } }
             biases += DoubleArray(fanOut)
             mW += Array(fanOut) { DoubleArray(fanIn) }
@@ -96,7 +106,8 @@ class DenseNetwork(
         epochs: Int,
         onProgress: (Int, Double) -> Unit,
         validationInputs: List<DoubleArray> = inputs,
-        validationTargets: List<DoubleArray> = targets
+        validationTargets: List<DoubleArray> = targets,
+        ensureActive: () -> Unit = { if (Thread.currentThread().isInterrupted) throw CancellationException("Обучение отменено") }
     ): TrainingResult {
         require(inputs.isNotEmpty() && inputs.size <= 20_000 && inputs.size == targets.size)
         require(epochs in 1..100_000)
@@ -107,27 +118,29 @@ class DenseNetwork(
         }
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
-        require(validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
+        require(validationInputs.isNotEmpty() && validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
         require(validationInputs.size.toLong() * parameterCount <= 25_000_000L) {
             "Слишком большой объём проверочных вычислений"
         }
         require(validationInputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(validationTargets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
-        require(config.batchSize in 1..512)
         val actualBatchSize = minOf(config.batchSize, inputs.size)
         val totalEpochs = epochs.coerceIn(1, 100_000)
 
         val progressInterval = maxOf(1, totalEpochs / 100)
         for (epoch in 1..totalEpochs) {
+            ensureActive()
             var epochLoss = 0.0
             val order = inputs.indices.shuffled()
             for (start in order.indices step actualBatchSize) {
+                ensureActive()
                 val batchEnd = minOf(start + actualBatchSize, order.size)
                 val gW = weights.map { layer -> Array(layer.size) { DoubleArray(layer[0].size) } }
                 val gB = biases.map { DoubleArray(it.size) }
 
                 for (position in start until batchEnd) {
+                    ensureActive()
                     val idx = order[position]
                     val activations = mutableListOf(inputs[idx])
                     val zs = mutableListOf<DoubleArray>()
@@ -165,11 +178,46 @@ class DenseNetwork(
             epochLoss /= inputs.size
             if (!epochLoss.isFinite()) error("Ошибка: значение Loss стало бесконечным")
             if (epoch == 1 || epoch % progressInterval == 0 || epoch == totalEpochs) {
-                history += TrainingPoint(epoch, epochLoss)
+                val metrics = validationMetrics(validationInputs, validationTargets, ensureActive)
+                history += TrainingPoint(epoch, epochLoss, metrics.first, metrics.second)
                 onProgress(epoch, epochLoss)
             }
         }
+        ensureActive()
         return TrainingResult(history, validationInputs.map { predict(it) }, validationTargets)
+    }
+
+    private fun validationMetrics(inputs: List<DoubleArray>, targets: List<DoubleArray>, ensureActive: () -> Unit): Pair<Double, Double> {
+        var squaredError = 0.0
+        var absoluteError = 0.0
+        var count = 0
+        inputs.indices.forEach { index ->
+            ensureActive()
+            val prediction = predict(inputs[index])
+            for (j in prediction.indices) {
+                val error = prediction[j] - targets[index][j]
+                squaredError += error * error
+                absoluteError += kotlin.math.abs(error)
+                count++
+            }
+        }
+        return (squaredError / count) to (absoluteError / count)
+    }
+
+    fun writeTo(output: OutputStream) {
+        val data = DataOutputStream(output)
+        data.writeInt(MODEL_MAGIC); data.writeInt(MODEL_VERSION)
+        data.writeInt(sizes.first()); data.writeInt(outputSize)
+        data.writeInt(config.hiddenLayers.size); config.hiddenLayers.forEach(data::writeInt)
+        data.writeInt(config.epochs); data.writeDouble(config.learningRate)
+        data.writeInt(config.optimizer.ordinal); data.writeInt(config.activation.ordinal)
+        data.writeInt(config.batchSize); data.writeInt(step)
+        fun writeVector(values: DoubleArray) { values.forEach(data::writeDouble) }
+        fun writeMatrices(values: List<Array<DoubleArray>>) { values.forEach { layer -> layer.forEach { writeVector(it) } } }
+        fun writeVectors(values: List<DoubleArray>) { values.forEach { writeVector(it) } }
+        writeMatrices(weights); writeVectors(biases)
+        writeMatrices(mW); writeMatrices(vW); writeVectors(mB); writeVectors(vB); writeMatrices(sW); writeVectors(sB)
+        data.flush()
     }
 
     private fun applyGradients(gW: List<Array<DoubleArray>>, gB: List<DoubleArray>, count: Int) {
@@ -224,6 +272,45 @@ class DenseNetwork(
             }
         }
     }
+
+    companion object {
+        private const val MODEL_MAGIC = 0x4E43524D
+        private const val MODEL_VERSION = 1
+
+        fun readFrom(input: InputStream): DenseNetwork {
+            val data = DataInputStream(input)
+            require(data.readInt() == MODEL_MAGIC) { "Неверный формат файла модели" }
+            require(data.readInt() == MODEL_VERSION) { "Версия файла модели не поддерживается" }
+            val inputSize = data.readInt()
+            val outputSize = data.readInt()
+            val hiddenCount = data.readInt()
+            require(inputSize in 1..256 && outputSize in 1..32 && hiddenCount in 1..8) { "Некорректная архитектура модели" }
+            val hidden = List(hiddenCount) { data.readInt().also { value -> require(value in 1..256) } }
+            val epochs = data.readInt()
+            val learningRate = data.readDouble()
+            val optimizer = Optimizer.entries.getOrNull(data.readInt()) ?: error("Неизвестный оптимизатор")
+            val activation = Activation.entries.getOrNull(data.readInt()) ?: error("Неизвестная функция активации")
+            val batchSize = data.readInt()
+            val step = data.readInt()
+            require(epochs in 1..100_000 && learningRate.isFinite() && learningRate in 1e-6..1.0 && batchSize in 1..512 && step >= 0)
+            val model = DenseNetwork(inputSize, outputSize, TrainingConfig(hidden, epochs, learningRate, optimizer, activation, batchSize))
+            fun readVector(expected: Int): DoubleArray = DoubleArray(expected) {
+                data.readDouble().also { value -> require(value.isFinite()) { "Файл модели содержит некорректные числа" } }
+            }
+            fun readMatrices(target: List<Array<DoubleArray>>) {
+                target.forEach { layer -> layer.forEach { row -> readVector(row.size).copyInto(row) } }
+            }
+            fun readVectors(target: List<DoubleArray>) {
+                target.forEach { row -> readVector(row.size).copyInto(row) }
+            }
+            readMatrices(model.weights); readVectors(model.biases)
+            readMatrices(model.mW); readMatrices(model.vW); readVectors(model.mB); readVectors(model.vB)
+            readMatrices(model.sW); readVectors(model.sB)
+            model.step = step
+            return model
+        }
+    }
+
 }
 
 object ExampleData {
