@@ -83,11 +83,19 @@ private class OfflineChatStore(context: Context) {
     }
 }
 
-private object OfflineReplyEngine {
+internal object OfflineReplyEngine {
+    private fun normalizeQuestion(value: String): String = value
+        .lowercase(java.util.Locale.ROOT)
+        .replace(Regex("[^\\\\p{L}\\\\p{N}\\\\s]"), " ")
+        .replace(Regex("\\\\s+"), " ")
+        .trim()
+
     fun reply(message: String, memories: List<String>, examples: List<Pair<String, String>>): String {
         val text = message.trim()
         val normalized = text.lowercase()
-        examples.lastOrNull { normalized.contains(it.first.lowercase()) }?.let { return it.second }
+        val normalizedQuestion = normalizeQuestion(text)
+        examples.lastOrNull { normalizeQuestion(it.first) == normalizedQuestion && normalizedQuestion.isNotEmpty() }
+            ?.let { return it.second }
         if (normalized.contains("что ты помнишь") || normalized.contains("моя память")) {
             return if (memories.isEmpty()) "Память пока пуста. Напиши «Запомни: …», чтобы сохранить факт."
             else "Сохранённые факты:\n" + memories.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
@@ -96,9 +104,9 @@ private object OfflineReplyEngine {
         if (normalized.contains("привет") || normalized == "здравствуй") return "Привет! Я работаю прямо на устройстве, без интернета."
         if (normalized.contains("как дела")) return "Я готов работать. Что обсудим?"
         if (normalized.contains("шаш")) return "Открой вкладку «Шашки» — там можно сыграть против локального алгоритма."
-        if (normalized.contains("помощ") || normalized == "что ты умеешь") return "Я могу вести простой диалог, запоминать факты, использовать обученные тобой пары «фраза — ответ» и играть в шашки. Я не являюсь большой языковой моделью."
+        if (normalized.contains("помощ") || normalized == "что ты умеешь") return "Я могу вести простой диалог, отдельно запоминать факты, отвечать на обученные тобой вопросы и играть в шашки. Я не являюсь большой языковой моделью."
         if (normalized.contains("спасибо")) return "Пожалуйста!"
-        return "Я пока не умею свободно рассуждать как большая языковая модель. Мой локальный движок отвечает по правилам и сохранённым примерам. Добавь собственную пару «фраза — ответ» в разделе обучения."
+        return "Я пока не умею свободно рассуждать как большая языковая модель. Мой локальный движок отвечает по правилам и сохранённым примерам. Добавь собственную пару «вопрос — ответ» в разделе обучения."
     }
 }
 
@@ -147,7 +155,7 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
 
     Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Офлайн-чат", style = MaterialTheme.typography.headlineSmall)
-        Text("Не использует сеть и ничего не загружает. Это компактный локальный помощник с памятью и обучаемыми примерами, а не полноценная LLM.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+        Text("Не использует сеть и ничего не загружает. Факты хранятся отдельно, а ответы обучаются парами «вопрос → ответ». Это не полноценная LLM.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { saveMessages(emptyList()) }, modifier = Modifier.weight(1f)) { Text("Удалить чат") }
             OutlinedButton(onClick = { memories = emptyList(); store.write("memories", emptyList()) }, modifier = Modifier.weight(1f)) { Text("Очистить память") }
@@ -166,21 +174,21 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
         Button(onClick = { send() }, modifier = Modifier.fillMaxWidth()) { Text("Отправить") }
         OutlinedButton(onClick = { showTraining = !showTraining }, modifier = Modifier.fillMaxWidth()) { Text(if (showTraining) "Скрыть обучение" else "Обучение и память") }
         if (showTraining) {
-            Text("Память: ${memories.size} фактов · примеры: ${examples.size}")
+            Text("Факты в памяти: ${memories.size} · обученные вопросы: ${examples.size}")
             OutlinedTextField(memoryText, { memoryText = it }, Modifier.fillMaxWidth(), label = { Text("Факт для памяти") })
             Button(onClick = {
                 if (memoryText.isNotBlank()) { memories = (memories + memoryText.trim().take(2_000)).distinct().takeLast(100); store.write("memories", memories); memoryText = "" }
             }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить факт") }
-            OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Если пользователь пишет…") })
-            OutlinedTextField(taughtReply, { taughtReply = it }, Modifier.fillMaxWidth(), label = { Text("Отвечай так…") })
+            OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Вопрос пользователя…") })
+            OutlinedTextField(taughtReply, { taughtReply = it }, Modifier.fillMaxWidth(), label = { Text("Ответ на этот вопрос…") })
             Button(onClick = {
                 if (phrase.isNotBlank() && taughtReply.isNotBlank()) {
                     examples = (examples + (phrase.trim().take(500) to taughtReply.trim().take(2_000))).takeLast(100)
                     store.write("examples", examples.map { "${it.first}|${it.second}" })
                     phrase = ""; taughtReply = ""
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить пример") }
-            OutlinedButton(onClick = { examples = emptyList(); store.write("examples", emptyList()) }, modifier = Modifier.fillMaxWidth()) { Text("Удалить обучение") }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Обучить: вопрос → ответ") }
+            OutlinedButton(onClick = { examples = emptyList(); store.write("examples", emptyList()) }, modifier = Modifier.fillMaxWidth()) { Text("Удалить все вопросы и ответы") }
         }
     }
 }
