@@ -358,11 +358,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             history = emptyList()
                             errorMessage = null
                             status = "Идёт обучение на устройстве…"
+                            val reusableNetwork = trainedNetwork
                             trainingJob = scope.launch {
                                 try {
                                     val trained = withContext(Dispatchers.Default) {
                                         val workerContext = currentCoroutineContext()
-                                        val network = trainedNetwork?.takeIf { it.inputSize == dataSnapshot.first().first.size && it.outputSize == dataSnapshot.first().second.size && it.config.hiddenLayers == validLayers }
+                                        val network = reusableNetwork?.takeIf { it.inputSize == dataSnapshot.first().first.size && it.outputSize == dataSnapshot.first().second.size && it.config.copy(epochs = epochCount) == config }
                                             ?: DenseNetwork(dataSnapshot.first().first.size, dataSnapshot.first().second.size, config)
                                         val result = network.train(
                                             dataSnapshot.map { it.first },
@@ -415,6 +416,10 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("Результаты", style = MaterialTheme.typography.headlineSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
+                            OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
+                        }
                     if (history.isEmpty()) {
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
@@ -423,10 +428,6 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         Text("Validation MAE: ${"%.6f".format(history.last().validationMae)}")
                         Text("График ошибки: фиолетовый — обучение, бирюзовый — проверка")
                         LossChart(history)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
-                            OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
-                        }
                         Text(
                             if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
                             style = MaterialTheme.typography.titleMedium
