@@ -421,7 +421,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         Text("Train Loss: ${"%.6f".format(history.last().loss)}")
                         Text("Validation Loss: ${"%.6f".format(history.last().validationLoss)}")
                         Text("Validation MAE: ${"%.6f".format(history.last().validationMae)}")
-                        Text("График ошибки (обучение и проверка)")
+                        Text("График ошибки: фиолетовый — обучение, бирюзовый — проверка")
                         LossChart(history)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
@@ -518,15 +518,19 @@ private fun <T : Enum<T>> EnumDropdown(
 private fun LossChart(points: List<TrainingPoint>) {
     Canvas(Modifier.fillMaxWidth().height(180.dp)) {
         if (points.size < 2) return@Canvas
-        val maxLoss = points.maxOf { it.loss }.coerceAtLeast(1e-9)
-        val minLoss = points.minOf { it.loss }
+        val minLoss = minOf(points.minOf { it.loss }, points.minOf { it.validationLoss })
+        val maxLoss = maxOf(points.maxOf { it.loss }, points.maxOf { it.validationLoss }).coerceAtLeast(minLoss + 1e-9)
         val range = (maxLoss - minLoss).coerceAtLeast(1e-9)
-        val path = androidx.compose.ui.graphics.Path()
-        points.forEachIndexed { index, point ->
-            val x = size.width * index / (points.size - 1)
-            val y = size.height * (1.0 - (point.loss - minLoss) / range)
-            if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+        fun makePath(value: (TrainingPoint) -> Double): androidx.compose.ui.graphics.Path {
+            val path = androidx.compose.ui.graphics.Path()
+            points.forEachIndexed { index, point ->
+                val x = size.width * index / (points.size - 1)
+                val y = size.height * (1.0 - (value(point) - minLoss) / range)
+                if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+            }
+            return path
         }
-        drawPath(path, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+        drawPath(makePath { it.loss }, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+        drawPath(makePath { it.validationLoss }, Color(0xFF54D6C7), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
     }
 }
