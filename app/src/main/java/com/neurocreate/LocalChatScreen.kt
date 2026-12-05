@@ -2,6 +2,13 @@ package com.neurocreate
 
 import android.content.Context
 import android.util.Base64
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,11 +26,56 @@ private data class StoredLine(val role: String, val text: String)
 
 private class OfflineChatStore(context: Context) {
     private val prefs = context.getSharedPreferences("offline_chat_v2", Context.MODE_PRIVATE)
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun encrypt(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val payload = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return "enc:" + Base64.encodeToString(payload, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(value: String): String {
+        if (!value.startsWith("enc:")) {
+            // One-time migration from the previous Base64-only format.
+            return String(Base64.decode(value, Base64.NO_WRAP), Charsets.UTF_8)
+        }
+        val payload = Base64.decode(value.removePrefix("enc:"), Base64.NO_WRAP)
+        require(payload.size > GCM_IV_BYTES) { "Повреждённая запись памяти" }
+        val iv = payload.copyOfRange(0, GCM_IV_BYTES)
+        val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }
+
     fun read(key: String): List<String> = prefs.getString(key, "").orEmpty().lineSequence()
         .filter { it.isNotBlank() }
-        .mapNotNull { runCatching { String(Base64.decode(it, Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull() }.toList()
+        .mapNotNull { runCatching { decrypt(it) }.getOrNull() }.toList()
+
     fun write(key: String, values: List<String>) {
-        prefs.edit().putString(key, values.joinToString("\n") { Base64.encodeToString(it.toByteArray(Charsets.UTF_8), Base64.NO_WRAP) }).apply()
+        prefs.edit().putString(key, values.joinToString("\n", transform = ::encrypt)).apply()
+    }
+
+    private companion object {
+        const val KEY_ALIAS = "neuro_create_chat_storage_v1"
+        const val GCM_IV_BYTES = 12
+        const val GCM_TAG_BITS = 128
     }
 }
 
