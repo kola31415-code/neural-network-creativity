@@ -476,6 +476,30 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                 }
                 3 -> LocalChatScreen(modifier = Modifier.padding(padding))
                 4 -> CheckersScreen(modifier = Modifier.padding(padding))
+                5 -> SavedModelsScreen(
+                    modifier = Modifier.padding(padding),
+                    entries = savedModels,
+                    onOpen = { entry, model ->
+                        trainedNetwork = model
+                        modelName = entry.name
+                        continueExistingModel = true
+                        architecture = model.config.hiddenLayers.joinToString(",")
+                        epochsText = model.config.epochs.toString()
+                        rateText = model.config.learningRate.toString()
+                        batchText = model.config.batchSize.toString()
+                        optimizer = model.config.optimizer
+                        activation = model.config.activation
+                        history = emptyList()
+                        predictions = emptyList()
+                        expectedValues = emptyList()
+                        status = "Загружена модель. Можно экспортировать или продолжить обучение."
+                        page = 2
+                    },
+                    onDelete = { entry ->
+                        SavedNetworkStore.delete(context, entry)
+                        savedModels = SavedNetworkStore.list(context)
+                    }
+                )
             }
         }
     }
