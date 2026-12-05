@@ -83,6 +83,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var calculatorScale by remember { mutableDoubleStateOf(20.0) }
     var resultScale by remember { mutableDoubleStateOf(1.0) }
     var resultIsCalculator by remember { mutableStateOf(false) }
+    var hasIndependentValidation by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
     var status by remember { mutableStateOf("Готово к обучению") }
@@ -123,6 +124,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             }.onSuccess { model ->
                 trainedNetwork = model
                 architecture = model.config.hiddenLayers.joinToString(",")
+                epochsText = model.config.epochs.toString()
                 rateText = model.config.learningRate.toString()
                 batchText = model.config.batchSize.toString()
                 optimizer = model.config.optimizer
@@ -337,6 +339,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val dataSnapshot = dataset.toList()
                             val validationSnapshot = if (validationDataset.isEmpty()) dataSnapshot else validationDataset.toList()
+                            hasIndependentValidation = validationDataset.isNotEmpty()
                             val inputCount = dataSnapshot.first().first.size
                             val outputCount = dataSnapshot.first().second.size
                             val layerShape = listOf(inputCount.toLong()) + layerSizes.filterNotNull().map { it.toLong() } + outputCount.toLong()
@@ -424,8 +427,8 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
                         Text("Train Loss: ${"%.6f".format(history.last().loss)}")
-                        Text("Validation Loss: ${"%.6f".format(history.last().validationLoss)}")
-                        Text("Validation MAE: ${"%.6f".format(history.last().validationMae)}")
+                        Text("${if (hasIndependentValidation) "Validation Loss" else "Контрольный Loss (тот же набор)"}: ${"%.6f".format(history.last().validationLoss)}")
+                        Text("Контрольный MAE: ${"%.6f".format(history.last().validationMae * resultScale)}")
                         Text("График ошибки: фиолетовый — обучение, бирюзовый — проверка")
                         LossChart(history)
                         Text(
