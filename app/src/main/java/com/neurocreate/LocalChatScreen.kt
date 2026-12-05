@@ -1,304 +1,121 @@
 package com.neurocreate
 
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import android.content.Context
+import android.util.Base64
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.llamatik.library.platform.LlamaBridge
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 
-private data class ChatLine(
-    val role: String,
-    val text: String
-)
+private data class StoredLine(val role: String, val text: String)
+
+private class OfflineChatStore(context: Context) {
+    private val prefs = context.getSharedPreferences("offline_chat_v2", Context.MODE_PRIVATE)
+    fun read(key: String): List<String> = prefs.getString(key, "").orEmpty().lineSequence()
+        .filter { it.isNotBlank() }
+        .mapNotNull { runCatching { String(Base64.decode(it, Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull() }.toList()
+    fun write(key: String, values: List<String>) {
+        prefs.edit().putString(key, values.joinToString("\n") { Base64.encodeToString(it.toByteArray(Charsets.UTF_8), Base64.NO_WRAP) }).apply()
+    }
+}
+
+private object OfflineReplyEngine {
+    fun reply(message: String, memories: List<String>, examples: List<Pair<String, String>>): String {
+        val text = message.trim()
+        val normalized = text.lowercase()
+        examples.lastOrNull { normalized.contains(it.first.lowercase()) }?.let { return it.second }
+        if (normalized.contains("что ты помнишь") || normalized.contains("моя память")) {
+            return if (memories.isEmpty()) "Память пока пуста. Напиши «Запомни: …», чтобы сохранить факт."
+            else "Сохранённые факты:\n" + memories.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+        }
+        if (normalized.startsWith("запомни:")) return "Записал в локальную память."
+        if (normalized.contains("привет") || normalized == "здравствуй") return "Привет! Я работаю прямо на устройстве, без интернета."
+        if (normalized.contains("как дела")) return "Я готов работать. Что обсудим?"
+        if (normalized.contains("шаш")) return "Открой вкладку «Шашки» — там можно сыграть против локального алгоритма."
+        if (normalized.contains("помощ") || normalized == "что ты умеешь") return "Я могу вести простой диалог, запоминать факты, использовать обученные тобой пары «фраза — ответ» и играть в шашки. Я не являюсь большой языковой моделью."
+        if (normalized.contains("спасибо")) return "Пожалуйста!"
+        return "Я пока не умею свободно рассуждать как большая языковая модель. Мой локальный движок отвечает по правилам и сохранённым примерам. Добавь собственную пару «фраза — ответ» в разделе обучения."
+    }
+}
 
 @Composable
-fun LocalChatScreen(
-    importModel: (Uri) -> String,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val handler = remember { Handler(Looper.getMainLooper()) }
-    val defaultModel = remember {
-        File(context.filesDir, "models/current.gguf").takeIf { it.isFile && it.length() > 0L }
-    }
-    var modelPath by remember { mutableStateOf(defaultModel?.absolutePath) }
-    var modelLoaded by remember { mutableStateOf(false) }
-    var loadingModel by remember { mutableStateOf(false) }
-    var generating by remember { mutableStateOf(false) }
-    var prompt by remember { mutableStateOf("") }
-    var status by remember {
-        mutableStateOf(if (defaultModel != null) "Модель найдена. Нажми «Загрузить модель»." else "Сначала импортируй GGUF-модель.")
-    }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val messages = remember { mutableStateListOf<ChatLine>() }
-    val alive = remember { AtomicBoolean(true) }
-    val scrollState = rememberScrollState()
+fun LocalChatScreen(modifier: Modifier = Modifier) {
+    val store = remember { OfflineChatStore(LocalContext.current) }
+    var messages by remember { mutableStateOf(store.read("messages").mapNotNull { raw ->
+        val split = raw.indexOf('|'); if (split < 0) null else StoredLine(raw.substring(0, split), raw.substring(split + 1))
+    }) }
+    var memories by remember { mutableStateOf(store.read("memories")) }
+    var examples by remember { mutableStateOf(store.read("examples").mapNotNull { raw ->
+        val split = raw.indexOf('|'); if (split < 0) null else raw.substring(0, split) to raw.substring(split + 1)
+    }) }
+    var input by remember { mutableStateOf("") }
+    var memoryText by remember { mutableStateOf("") }
+    var phrase by remember { mutableStateOf("") }
+    var taughtReply by remember { mutableStateOf("") }
+    var showTraining by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        alive.set(true)
-        onDispose {
-            alive.set(false)
-            runCatching { LlamaBridge.nativeCancelGenerate() }
-            runCatching { LlamaBridge.shutdown() }
-        }
+    fun saveMessages(value: List<StoredLine>) {
+        messages = value
+        store.write("messages", value.map { "${it.role}|${it.text}" })
     }
-
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
-        scrollState.animateScrollTo(scrollState.maxValue)
-    }
-
-    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                loadingModel = true
-                modelLoaded = false
-                errorMessage = null
-                status = "Импортирую модель во внутреннее хранилище…"
-                try {
-                    val path = withContext(Dispatchers.IO) {
-                        runCatching { LlamaBridge.shutdown() }
-                        importModel(uri)
-                    }
-                    modelPath = path
-                    messages.clear()
-                    status = "Модель импортирована. Теперь загрузи её."
-                } catch (error: Throwable) {
-                    errorMessage = error.message ?: "Не удалось импортировать модель"
-                    status = "Импорт не завершён"
-                } finally {
-                    loadingModel = false
-                }
+    fun send() {
+        val value = input.trim()
+        if (value.isEmpty()) return
+        input = ""
+        val next = messages + StoredLine("user", value)
+        if (value.lowercase().startsWith("запомни:")) {
+            val fact = value.substringAfter(':').trim()
+            if (fact.isNotBlank()) {
+                memories = (memories + fact).distinct().takeLast(100)
+                store.write("memories", memories)
             }
         }
+        val answer = OfflineReplyEngine.reply(value, memories, examples)
+        saveMessages(next + StoredLine("assistant", answer))
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Локальный ИИ-чат", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Языковая модель работает на телефоне через llama.cpp. После импорта интернет не нужен.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.LightGray
-        )
-
+    Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Офлайн-чат", style = MaterialTheme.typography.headlineSmall)
+        Text("Не использует сеть и ничего не загружает. Это компактный локальный помощник с памятью и обучаемыми примерами, а не полноценная LLM.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                enabled = !loadingModel && !generating,
-                onClick = { modelPicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(if (loadingModel) "Импорт…" else "Выбрать GGUF")
-            }
-            Button(
-                enabled = modelPath != null && !loadingModel && !generating,
-                onClick = {
-                    val path = modelPath ?: return@Button
-                    scope.launch {
-                        loadingModel = true
-                        modelLoaded = false
-                        errorMessage = null
-                        status = "Загружаю модель в память телефона…"
-                        try {
-                            val loaded = withContext(Dispatchers.IO) {
-                                LlamaBridge.updateGenerateParams(
-                                    temperature = 0.7f,
-                                    maxTokens = 512,
-                                    topP = 0.9f,
-                                    topK = 40,
-                                    repeatPenalty = 1.1f,
-                                    contextLength = 2048,
-                                    numThreads = 4,
-                                    useMmap = true,
-                                    flashAttention = false,
-                                    batchSize = 256,
-                                    gpuLayers = 0
-                                )
-                                LlamaBridge.initGenerateModel(path)
-                            }
-                            modelLoaded = loaded
-                            status = if (loaded) "Модель загружена. Можно начинать диалог." else "Движок не смог загрузить эту модель."
-                        } catch (error: Throwable) {
-                            errorMessage = error.message ?: error::class.java.simpleName
-                            status = "Не удалось загрузить модель"
-                        } finally {
-                            loadingModel = false
-                        }
-                    }
-                }
-            ) {
-                Text(if (loadingModel) "Загрузка…" else "Загрузить модель")
-            }
+            OutlinedButton(onClick = { saveMessages(emptyList()) }, modifier = Modifier.weight(1f)) { Text("Удалить чат") }
+            OutlinedButton(onClick = { memories = emptyList(); store.write("memories", emptyList()) }, modifier = Modifier.weight(1f)) { Text("Очистить память") }
         }
-
-        Text(
-            modelPath?.let { "Файл: ${File(it).name}" } ?: "Модель пока не выбрана",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            status,
-            color = if (modelLoaded) Color(0xFF54D6C7) else MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall
-        )
-        errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-        Column(
-            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (messages.isEmpty()) {
-                Text(
-                    "Здесь появится диалог. Для общения нужна GGUF-модель, обученная следовать инструкциям (Instruct/Chat).",
-                    color = Color.LightGray,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            messages.forEach { message ->
-                val isUser = message.role == "user"
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isUser) Color(0xFF292442) else Color(0xFF172B2B)
-                    )
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(if (isUser) "Ты" else "Нейросеть", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Text(message.text)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(messages) { _, line ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (line.role == "user") Color(0xFF292442) else Color(0xFF172B2B)), shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(if (line.role == "user") "Ты" else "Помощник", style = MaterialTheme.typography.labelMedium)
+                        Text(line.text)
                     }
                 }
             }
         }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.Bottom
-        ) {
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                modifier = Modifier.weight(1f),
-                enabled = modelLoaded && !generating,
-                label = { Text("Напиши сообщение") },
-                maxLines = 4
-            )
-            if (generating) {
-                OutlinedButton(
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { LlamaBridge.nativeCancelGenerate() }
-                        }
-                    }
-                ) { Text("Стоп") }
-            } else {
-                Button(
-                    enabled = modelLoaded && prompt.isNotBlank(),
-                    onClick = {
-                        val userText = prompt.trim()
-                        if (userText.isEmpty()) return@Button
-                        val contextBlock = messages.takeLast(12).joinToString("\n\n") { line ->
-                            "${if (line.role == "user") "Пользователь" else "Ассистент"}: ${line.text}"
-                        }
-                        messages.add(ChatLine("user", userText))
-                        val assistantIndex = messages.size
-                        messages.add(ChatLine("assistant", ""))
-                        prompt = ""
-                        generating = true
-                        errorMessage = null
-
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    LlamaBridge.generateWithContextStream(
-                                        system = "Ты полезный русскоязычный ИИ-ассистент. Отвечай ясно, честно и по существу.",
-                                        context = contextBlock,
-                                        user = userText,
-                                        onDelta = { delta ->
-                                            handler.post {
-                                                if (alive.get() && assistantIndex < messages.size) {
-                                                    val current = messages[assistantIndex]
-                                                    messages[assistantIndex] = current.copy(text = current.text + delta)
-                                                }
-                                            }
-                                        },
-                                        onDone = {
-                                            handler.post {
-                                                if (alive.get()) {
-                                                    generating = false
-                                                    if (assistantIndex < messages.size && messages[assistantIndex].text.isBlank()) {
-                                                        messages[assistantIndex] = messages[assistantIndex].copy(text = "Модель завершила ответ без текста.")
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        onError = { message ->
-                                            handler.post {
-                                                if (alive.get()) {
-                                                    generating = false
-                                                    errorMessage = message
-                                                    if (assistantIndex < messages.size && messages[assistantIndex].text.isBlank()) {
-                                                        messages[assistantIndex] = messages[assistantIndex].copy(text = "Не удалось получить ответ.")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
-                            } catch (error: Throwable) {
-                                handler.post {
-                                    if (alive.get()) {
-                                        generating = false
-                                        errorMessage = error.message ?: "Ошибка генерации"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                ) { Text("Отправить") }
-            }
+        OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), label = { Text("Сообщение") }, maxLines = 3)
+        Button(onClick = { send() }, modifier = Modifier.fillMaxWidth()) { Text("Отправить") }
+        OutlinedButton(onClick = { showTraining = !showTraining }, modifier = Modifier.fillMaxWidth()) { Text(if (showTraining) "Скрыть обучение" else "Обучение и память") }
+        if (showTraining) {
+            Text("Память: ${memories.size} фактов · примеры: ${examples.size}")
+            OutlinedTextField(memoryText, { memoryText = it }, Modifier.fillMaxWidth(), label = { Text("Факт для памяти") })
+            Button(onClick = {
+                if (memoryText.isNotBlank()) { memories = (memories + memoryText.trim()).distinct().takeLast(100); store.write("memories", memories); memoryText = "" }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить факт") }
+            OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Если пользователь пишет…") })
+            OutlinedTextField(taughtReply, { taughtReply = it }, Modifier.fillMaxWidth(), label = { Text("Отвечай так…") })
+            Button(onClick = {
+                if (phrase.isNotBlank() && taughtReply.isNotBlank()) {
+                    examples = (examples + (phrase.trim() to taughtReply.trim())).takeLast(100)
+                    store.write("examples", examples.map { "${it.first}|${it.second}" })
+                    phrase = ""; taughtReply = ""
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить пример") }
+            OutlinedButton(onClick = { examples = emptyList(); store.write("examples", emptyList()) }, modifier = Modifier.fillMaxWidth()) { Text("Удалить обучение") }
         }
-        Text(
-            "Совет: начни с небольшой GGUF Instruct-модели в квантовании Q4. Большие модели могут не поместиться в оперативную память.",
-            color = Color.LightGray,
-            style = MaterialTheme.typography.bodySmall
-        )
     }
 }
