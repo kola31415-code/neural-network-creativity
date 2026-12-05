@@ -13,7 +13,8 @@ data class TrainingConfig(
     val epochs: Int = 1000,
     val learningRate: Double = 0.03,
     val optimizer: Optimizer = Optimizer.ADAM,
-    val activation: Activation = Activation.RELU
+    val activation: Activation = Activation.RELU,
+    val batchSize: Int = 16
 )
 
 data class TrainingPoint(val epoch: Int, val loss: Double)
@@ -113,15 +114,16 @@ class DenseNetwork(
         require(validationInputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
         require(validationTargets.all { it.size == outputSize && it.all(Double::isFinite) })
         val history = mutableListOf<TrainingPoint>()
-        val batchSize = minOf(16, inputs.size)
+        require(config.batchSize in 1..512)
+        val actualBatchSize = minOf(config.batchSize, inputs.size)
         val totalEpochs = epochs.coerceIn(1, 100_000)
 
         val progressInterval = maxOf(1, totalEpochs / 100)
         for (epoch in 1..totalEpochs) {
             var epochLoss = 0.0
             val order = inputs.indices.shuffled()
-            for (start in order.indices step batchSize) {
-                val batchEnd = minOf(start + batchSize, order.size)
+            for (start in order.indices step actualBatchSize) {
+                val batchEnd = minOf(start + actualBatchSize, order.size)
                 val gW = weights.map { layer -> Array(layer.size) { DoubleArray(layer[0].size) } }
                 val gB = biases.map { DoubleArray(it.size) }
 
@@ -237,6 +239,20 @@ object ExampleData {
         doubleArrayOf(0.0, 1.0) to doubleArrayOf(0.0),
         doubleArrayOf(1.0, 0.0) to doubleArrayOf(0.0),
         doubleArrayOf(1.0, 1.0) to doubleArrayOf(1.0)
+    )
+
+    fun or() = listOf(
+        doubleArrayOf(0.0, 0.0) to doubleArrayOf(0.0),
+        doubleArrayOf(0.0, 1.0) to doubleArrayOf(1.0),
+        doubleArrayOf(1.0, 0.0) to doubleArrayOf(1.0),
+        doubleArrayOf(1.0, 1.0) to doubleArrayOf(1.0)
+    )
+
+    fun nand() = listOf(
+        doubleArrayOf(0.0, 0.0) to doubleArrayOf(1.0),
+        doubleArrayOf(0.0, 1.0) to doubleArrayOf(1.0),
+        doubleArrayOf(1.0, 0.0) to doubleArrayOf(1.0),
+        doubleArrayOf(1.0, 1.0) to doubleArrayOf(0.0)
     )
 
     fun calculator(operation: ArithmeticOperation, trainingCount: Int = 512, validationCount: Int = 64): CalculatorDataset {
