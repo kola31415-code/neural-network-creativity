@@ -86,8 +86,8 @@ private class OfflineChatStore(context: Context) {
 internal object OfflineReplyEngine {
     private fun normalizeQuestion(value: String): String = value
         .lowercase(java.util.Locale.ROOT)
-        .replace(Regex("[^\\\\p{L}\\\\p{N}\\\\s]"), " ")
-        .replace(Regex("\\\\s+"), " ")
+        .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+        .replace(Regex("\\s+"), " ")
         .trim()
 
     fun reply(message: String, memories: List<String>, examples: List<Pair<String, String>>): String {
