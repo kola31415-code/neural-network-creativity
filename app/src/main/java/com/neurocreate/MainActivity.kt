@@ -66,6 +66,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
     var rateText by remember { mutableStateOf("0.03") }
+    var batchText by remember { mutableStateOf("16") }
     var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
     var activation by remember { mutableStateOf(Activation.RELU) }
     var dataset by remember { mutableStateOf(ExampleData.xor()) }
@@ -141,6 +142,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    val previewLayers = architecture.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..256 }.take(8)
+                    val inputNeurons = dataset.firstOrNull()?.first?.size ?: 2
+                    val outputNeurons = dataset.firstOrNull()?.second?.size ?: 1
+                    NeuralArchitecturePreview(inputNeurons, previewLayers, outputNeurons)
+                    val layerCounts = listOf(inputNeurons) + previewLayers + outputNeurons
+                    val parameterCountPreview = layerCounts.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }
+                    Text("Слои: ${layerCounts.joinToString(" → ")} · параметров: $parameterCountPreview", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = epochsText,
                         onValueChange = { epochsText = it.filter(Char::isDigit).take(6) },
@@ -152,6 +160,14 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         value = rateText,
                         onValueChange = { rateText = it },
                         label = { Text("Скорость обучения") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = batchText,
+                        onValueChange = { batchText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Размер мини-пакета (batch size)") },
+                        supportingText = { Text("Сколько примеров сеть обрабатывает за один шаг") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -170,6 +186,16 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             selected = datasetName.startsWith("AND"),
                             onClick = { dataset = ExampleData.and(); validationDataset = emptyList(); datasetName = "AND — логическая задача" },
                             label = { Text("AND") }
+                        )
+                        FilterChip(
+                            selected = datasetName.startsWith("OR"),
+                            onClick = { dataset = ExampleData.or(); validationDataset = emptyList(); datasetName = "OR — логическая задача" },
+                            label = { Text("OR") }
+                        )
+                        FilterChip(
+                            selected = datasetName.startsWith("NAND"),
+                            onClick = { dataset = ExampleData.nand(); validationDataset = emptyList(); datasetName = "NAND — логическая задача" },
+                            label = { Text("NAND") }
                         )
                     }
                     FilterChip(
@@ -242,9 +268,10 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 layerSizes.any { it == null || it !in 1..256 } ||
                                 epochCount == null || epochCount !in 1..100_000 ||
                                 learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0 ||
+                                batchText.toIntOrNull() !in 1..512 ||
                                 dataset.isEmpty()
                             ) {
-                                errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000) и скорость обучения (0.000001–1)."
+                                errorMessage = "Проверь 1–8 скрытых слоёв (до 256 нейронов в каждом), эпохи (1–100 000), скорость обучения (0.000001–1) и batch size (1–512)."
                                 return@Button
                             }
                             val validLayers = layerSizes.filterNotNull()
@@ -273,7 +300,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
-                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
+                            val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation, batchText.toInt())
                             isTraining = true
                             progress = 0
                             loss = 0.0
@@ -360,6 +387,38 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                 3 -> LocalChatScreen(modifier = Modifier.padding(padding))
                 4 -> CheckersScreen(modifier = Modifier.padding(padding))
             }
+        }
+    }
+}
+
+@Composable
+private fun NeuralArchitecturePreview(inputCount: Int, hidden: List<Int>, outputCount: Int) {
+    val layers = listOf("Вход" to inputCount) + hidden.mapIndexed { index, count -> "Слой ${index + 1}" to count } + ("Выход" to outputCount)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Схема нейросети", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                layers.forEachIndexed { index, layer ->
+                    Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(layer.first, style = MaterialTheme.typography.labelSmall)
+                        Text("${layer.second} нейр.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF54D6C7))
+                        repeat(minOf(layer.second, 8)) {
+                            Box(Modifier.size(16.dp).background(
+                                if (index == 0) Color(0xFF54D6C7) else if (index == layers.lastIndex) Color(0xFFFFC66D) else Color(0xFF9B8CFF),
+                                androidx.compose.foundation.shape.CircleShape
+                            ))
+                        }
+                        if (layer.second > 8) Text("…", color = Color.LightGray)
+                    }
+                    if (index < layers.lastIndex) {
+                        Text("→", modifier = Modifier.padding(top = 34.dp), color = Color.LightGray)
+                    }
+                }
+            }
+            Text("Каждый слой соединён со следующим. Число кружков на схеме ограничено для удобства отображения.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
         }
     }
 }
