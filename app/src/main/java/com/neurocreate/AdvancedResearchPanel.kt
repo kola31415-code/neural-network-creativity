@@ -17,6 +17,7 @@ import kotlin.math.abs
 private data class ResearchImpact(val title: String, val value: Double)
 private data class EvolutionResult(val generation: Int, val layers: List<Int>, val rate: Double, val mae: Double, val model: DenseNetwork)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdvancedResearchPanel(
     entries: List<SavedNetworkEntry>,
