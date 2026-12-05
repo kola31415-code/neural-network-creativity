@@ -46,7 +46,8 @@ private object OfflineReplyEngine {
 
 @Composable
 fun LocalChatScreen(modifier: Modifier = Modifier) {
-    val store = remember { OfflineChatStore(LocalContext.current) }
+    val context = LocalContext.current
+    val store = remember(context) { OfflineChatStore(context) }
     var messages by remember { mutableStateOf(store.read("messages").mapNotNull { raw ->
         val split = raw.indexOf('|'); if (split < 0) null else StoredLine(raw.substring(0, split), raw.substring(split + 1))
     }) }
