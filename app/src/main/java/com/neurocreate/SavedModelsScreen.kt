@@ -108,28 +108,40 @@ fun SavedModelsScreen(
     onDelete: (SavedNetworkEntry) -> Unit
 ) {
     val context = LocalContext.current
+    var currentEntries by remember { mutableStateOf(entries) }
+    LaunchedEffect(entries) { currentEntries = entries }
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Мои нейросети", style = MaterialTheme.typography.headlineSmall)
         Text("Сохранённые модели остаются на устройстве. Открой карточку, чтобы загрузить сеть и посмотреть её веса.")
-        if (entries.isEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
-                Text(
-                    "Здесь пока пусто. Обучи нейросеть, открой «Результаты» и нажми «Сохранить в мои нейросети».",
-                    Modifier.padding(16.dp)
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (currentEntries.isEmpty()) {
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Text(
+                            "Здесь пока пусто. Обучи нейросеть или создай архитектуру в лаборатории ниже.",
+                            Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            }
+            items(currentEntries, key = { it.fileName }) { entry ->
+                SavedNetworkCard(
+                    entry = entry,
+                    onOpen = { model -> onOpen(entry, model) },
+                    onDelete = {
+                        onDelete(entry)
+                        currentEntries = currentEntries.filterNot { it.fileName == entry.fileName }
+                    }
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(entries, key = { it.fileName }) { entry ->
-                    SavedNetworkCard(
-                        entry = entry,
-                        onOpen = { model -> onOpen(entry, model) },
-                        onDelete = { onDelete(entry) }
-                    )
-                }
+            item {
+                ModelLabPanel(
+                    entries = currentEntries,
+                    onModelsChanged = { currentEntries = SavedNetworkStore.list(context) }
+                )
             }
         }
     }
