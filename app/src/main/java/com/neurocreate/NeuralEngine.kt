@@ -48,6 +48,8 @@ class DenseNetwork(
     private val sW = mutableListOf<Array<DoubleArray>>()
     private val sB = mutableListOf<DoubleArray>()
     private var step = 0
+    private var featureMeans: DoubleArray? = null
+    private var featureScales: DoubleArray? = null
 
     init {
         require(inputSize in 1..256 && outputSize in 1..32)
@@ -90,7 +92,9 @@ class DenseNetwork(
 
     fun predict(input: DoubleArray): DoubleArray {
         require(input.size == sizes.first() && input.all(Double::isFinite))
-        var a = input
+        val means = featureMeans
+        val scales = featureScales
+        var a = if (means != null && scales != null) DoubleArray(input.size) { (input[it] - means[it]) / scales[it] } else input
         for (l in weights.indices) {
             val z = DoubleArray(weights[l].size) { j ->
                 biases[l][j] + weights[l][j].indices.sumOf { i -> weights[l][j][i] * a[i] }
@@ -117,6 +121,14 @@ class DenseNetwork(
             "Слишком большой объём вычислений для одного запуска"
         }
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
+        if (featureMeans == null) {
+            featureMeans = DoubleArray(sizes.first()) { column -> inputs.sumOf { it[column] } / inputs.size }
+            featureScales = DoubleArray(sizes.first()) { column ->
+                val mean = featureMeans!![column]
+                kotlin.math.sqrt(inputs.sumOf { (it[column] - mean) * (it[column] - mean) } / inputs.size).takeIf { it > 1e-12 } ?: 1.0
+            }
+        }
+        val normalizedInputs = inputs.map { row -> DoubleArray(row.size) { (row[it] - featureMeans!![it]) / featureScales!![it] } }
         require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
         require(validationInputs.isNotEmpty() && validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
         require(validationInputs.size.toLong() * parameterCount <= 25_000_000L) {
@@ -144,7 +156,7 @@ class DenseNetwork(
                     val idx = order[position]
                     val activations = mutableListOf(inputs[idx])
                     val zs = mutableListOf<DoubleArray>()
-                    var a = inputs[idx]
+                    var a = normalizedInputs[idx]
                     for (l in weights.indices) {
                         val z = DoubleArray(weights[l].size) { j ->
                             biases[l][j] + weights[l][j].indices.sumOf { i -> weights[l][j][i] * a[i] }
@@ -212,6 +224,9 @@ class DenseNetwork(
         data.writeInt(config.epochs); data.writeDouble(config.learningRate)
         data.writeInt(config.optimizer.ordinal); data.writeInt(config.activation.ordinal)
         data.writeInt(config.batchSize); data.writeInt(step)
+        data.writeBoolean(featureMeans != null && featureScales != null)
+        featureMeans?.let { values -> values.forEach(data::writeDouble) }
+        featureScales?.let { values -> values.forEach(data::writeDouble) }
         fun writeVector(values: DoubleArray) { values.forEach(data::writeDouble) }
         fun writeMatrices(values: List<Array<DoubleArray>>) { values.forEach { layer -> layer.forEach { writeVector(it) } } }
         fun writeVectors(values: List<DoubleArray>) { values.forEach { writeVector(it) } }
@@ -292,8 +307,13 @@ class DenseNetwork(
             val activation = Activation.entries.getOrNull(data.readInt()) ?: error("Неизвестная функция активации")
             val batchSize = data.readInt()
             val step = data.readInt()
+            val hasScaler = data.readBoolean()
             require(epochs in 1..100_000 && learningRate.isFinite() && learningRate in 1e-6..1.0 && batchSize in 1..512 && step >= 0)
             val model = DenseNetwork(inputSize, outputSize, TrainingConfig(hidden, epochs, learningRate, optimizer, activation, batchSize))
+            if (hasScaler) {
+                model.featureMeans = DoubleArray(inputSize) { data.readDouble().also { value -> require(value.isFinite()) } }
+                model.featureScales = DoubleArray(inputSize) { data.readDouble().also { value -> require(value.isFinite() && value > 0.0) } }
+            }
             fun readVector(expected: Int): DoubleArray = DoubleArray(expected) {
                 data.readDouble().also { value -> require(value.isFinite()) { "Файл модели содержит некорректные числа" } }
             }
