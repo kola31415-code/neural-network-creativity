@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private data class DraughtMove(val from: Int, val to: Int, val captured: Int = -1)
-private object DraughtsEngine {
+internal object DraughtsEngine {
     private fun row(s: Int) = s / 4
     private fun col(s: Int) = (s % 4) * 2 + if (row(s) % 2 == 0) 1 else 0
     private fun square(r: Int, c: Int): Int? {
