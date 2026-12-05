@@ -33,10 +33,10 @@ private object DraughtsEngine {
             if (p * side <= 0) continue
             val r = row(from); val c = col(from)
             for ((dr, dc) in dirs) {
-                if (abs(p) == 1 && dr != -side) continue
                 val one = square(r + dr, c + dc) ?: continue
-                if (board[one] == 0) quiet += DraughtMove(from, one)
-                else if (board[one] * side < 0) {
+                if (board[one] == 0) {
+                    if (abs(p) == 2 || dr == -side) quiet += DraughtMove(from, one)
+                } else if (board[one] * side < 0) {
                     val two = square(r + 2 * dr, c + 2 * dc)
                     if (two != null && board[two] == 0) captures += DraughtMove(from, two, one)
                 }
@@ -56,16 +56,22 @@ private object DraughtsEngine {
                 val copy = state.copyOf()
                 copy[m.to] = copy[m.from]; copy[m.from] = 0; copy[m.captured] = 0
                 val rr = row(m.to)
-                if (abs(copy[m.to]) == 1 && ((side == 1 && rr == 0) || (side == -1 && rr == 7))) copy[m.to] = 2 * side
-                extend(copy, m.to, path + m)
+                val promoted = abs(copy[m.to]) == 1 && ((side == 1 && rr == 0) || (side == -1 && rr == 7))
+                if (promoted) {
+                    copy[m.to] = 2 * side
+                    result += path + m // In English draughts, crowning ends the turn.
+                } else extend(copy, m.to, path + m)
             }
         }
         captures.forEach { m ->
             val copy = board.copyOf()
             copy[m.to] = copy[m.from]; copy[m.from] = 0; copy[m.captured] = 0
             val rr = row(m.to)
-            if (abs(copy[m.to]) == 1 && ((side == 1 && rr == 0) || (side == -1 && rr == 7))) copy[m.to] = 2 * side
-            extend(copy, m.to, listOf(m))
+            val promoted = abs(copy[m.to]) == 1 && ((side == 1 && rr == 0) || (side == -1 && rr == 7))
+            if (promoted) {
+                copy[m.to] = 2 * side
+                result += listOf(m)
+            } else extend(copy, m.to, listOf(m))
         }
         return result
     }
