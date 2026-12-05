@@ -430,9 +430,22 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                 ) {
                     Text("Результаты", style = MaterialTheme.typography.headlineSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
-                            OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
-                        }
+                        OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
+                        OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
+                    }
+                    if (trainedNetwork != null) {
+                        OutlinedTextField(value = modelName, onValueChange = { modelName = it.take(60) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Button(onClick = {
+                            runCatching { SavedNetworkStore.save(context, modelName, trainedNetwork!!) }
+                                .onSuccess {
+                                    savedModels = SavedNetworkStore.list(context)
+                                    status = "Модель сохранена в «Мои сети»"
+                                    errorMessage = null
+                                }
+                                .onFailure { errorMessage = it.message ?: "Не удалось сохранить модель" }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить в мои нейросети") }
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (history.isEmpty()) {
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
