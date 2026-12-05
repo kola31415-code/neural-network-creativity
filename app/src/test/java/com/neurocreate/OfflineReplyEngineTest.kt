@@ -32,6 +32,6 @@ class OfflineReplyEngineTest {
             listOf("Любимый цвет — синий"),
             emptyList()
         )
-        assertEquals("Сохранённые факты:\\n1. Любимый цвет — синий", answer)
+        assertEquals("Сохранённые факты:\n1. Любимый цвет — синий", answer)
     }
 }
