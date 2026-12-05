@@ -33,9 +33,9 @@ data class CalculatorDataset(
 )
 
 class DenseNetwork(
-    inputSize: Int,
-    private val outputSize: Int,
-    private val config: TrainingConfig,
+    val inputSize: Int,
+    val outputSize: Int,
+    val config: TrainingConfig,
     seed: Int = 42
 ) {
     private val sizes = listOf(inputSize) + config.hiddenLayers + outputSize
