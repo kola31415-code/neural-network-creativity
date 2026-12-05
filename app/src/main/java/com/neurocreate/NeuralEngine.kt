@@ -154,7 +154,7 @@ class DenseNetwork(
                 for (position in start until batchEnd) {
                     ensureActive()
                     val idx = order[position]
-                    val activations = mutableListOf(inputs[idx])
+                    val activations = mutableListOf(normalizedInputs[idx])
                     val zs = mutableListOf<DoubleArray>()
                     var a = normalizedInputs[idx]
                     for (l in weights.indices) {
