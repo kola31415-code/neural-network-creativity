@@ -93,6 +93,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var expectedValues by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
+    var continueExistingModel by remember { mutableStateOf(false) }
     var trainingJob by remember { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,6 +124,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                 DenseNetwork.readFrom(bytes.inputStream())
             }.onSuccess { model ->
                 trainedNetwork = model
+                continueExistingModel = true
                 architecture = model.config.hiddenLayers.joinToString(",")
                 epochsText = model.config.epochs.toString()
                 rateText = model.config.learningRate.toString()
@@ -309,6 +311,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     Text("Эпоха: $progress / $totalEpochs")
                     Text("Train Loss: ${"%.6f".format(loss)}")
                     history.lastOrNull()?.let { Text("Validation Loss: ${"%.6f".format(it.validationLoss)} · Validation MAE: ${"%.6f".format(it.validationMae)}") }
+                    if (trainedNetwork != null) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = continueExistingModel, onCheckedChange = { continueExistingModel = it })
+                            Text("Продолжить обучение загруженной модели")
+                        }
+                    }
                     Button(
                         enabled = !isTraining,
                         onClick = {
@@ -361,7 +369,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             history = emptyList()
                             errorMessage = null
                             status = "Идёт обучение на устройстве…"
-                            val reusableNetwork = trainedNetwork
+                            val reusableNetwork = if (continueExistingModel) trainedNetwork else null
                             trainingJob = scope.launch {
                                 try {
                                     val trained = withContext(Dispatchers.Default) {
