@@ -85,8 +85,10 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                 runCatching { validLayers() }.onSuccess { layers ->
                     val data = runCatching { parseDataset() }.getOrNull() ?: ExampleData.xor()
                     val sizes = listOf(data.first().first.size) + layers + data.first().second.size
-                    Text("Схема: ${sizes.joinToString(" → ")}")
-                    Text("Параметров: ${sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }}")
+                    val schema = sizes.joinToString(" → ")
+                    val parameterCount = sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b }
+                    Text("Схема: $schema")
+                    Text("Параметров: $parameterCount")
                 }.onFailure { Text(it.message ?: "Проверь архитектуру", color = MaterialTheme.colorScheme.error) }
                 Button(onClick = {
                     runCatching {
@@ -147,7 +149,8 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${index + 1}. ${score.name}", modifier = Modifier.weight(1f))
-                            Text("MAE ${"%.5f".format(score.mae)}", color = Color(0xFF54D6C7))
+                            val formattedMae = "%.5f".format(score.mae)
+                            Text("MAE $formattedMae", color = Color(0xFF54D6C7))
                         }
                     }
                 }
@@ -192,13 +195,15 @@ internal fun ModelLabPanel(entries: List<SavedNetworkEntry>, onModelsChanged: ()
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF171B2E))) {
                         Column(Modifier.padding(12.dp)) {
                             Text("${index + 1}. ${item.label}")
-                            Text("Validation MAE: ${"%.6f".format(item.mae)}")
+                            val formattedMae = "%.6f".format(item.mae)
+                            Text("Validation MAE: $formattedMae")
                         }
                     }
                 }
                 if (bestNetwork != null) {
                     Button(onClick = {
-                        runCatching { SavedNetworkStore.save(context, "Эксперимент · MAE ${"%.5f".format(bestMae)}", bestNetwork!!) }
+                        val formattedMae = "%.5f".format(bestMae)
+                        runCatching { SavedNetworkStore.save(context, "Эксперимент · MAE $formattedMae", bestNetwork!!) }
                             .onSuccess { onModelsChanged(); message = "Лучшая модель сохранена в галерею." }
                             .onFailure { message = it.message ?: "Не удалось сохранить модель" }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить лучший результат") }
