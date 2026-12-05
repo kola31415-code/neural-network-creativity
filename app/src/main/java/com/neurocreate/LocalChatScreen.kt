@@ -5,9 +5,11 @@ import android.util.Base64
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +52,7 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
     val store = remember(context) { OfflineChatStore(context) }
     var messages by remember { mutableStateOf(store.read("messages").mapNotNull { raw ->
         val split = raw.indexOf('|'); if (split < 0) null else StoredLine(raw.substring(0, split), raw.substring(split + 1))
-    }) }
+    }.takeLast(300)) }
     var memories by remember { mutableStateOf(store.read("memories")) }
     var examples by remember { mutableStateOf(store.read("examples").mapNotNull { raw ->
         val split = raw.indexOf('|'); if (split < 0) null else raw.substring(0, split) to raw.substring(split + 1)
@@ -60,13 +62,19 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
     var phrase by remember { mutableStateOf("") }
     var taughtReply by remember { mutableStateOf("") }
     var showTraining by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
 
     fun saveMessages(value: List<StoredLine>) {
-        messages = value
-        store.write("messages", value.map { "${it.role}|${it.text}" })
+        val bounded = value.takeLast(300).map { it.copy(text = it.text.take(4_000)) }
+        messages = bounded
+        store.write("messages", bounded.map { "${it.role}|${it.text}" })
     }
     fun send() {
-        val value = input.trim()
+        val value = input.trim().take(4_000)
         if (value.isEmpty()) return
         input = ""
         val next = messages + StoredLine("user", value)
@@ -88,7 +96,7 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
             OutlinedButton(onClick = { saveMessages(emptyList()) }, modifier = Modifier.weight(1f)) { Text("Удалить чат") }
             OutlinedButton(onClick = { memories = emptyList(); store.write("memories", emptyList()) }, modifier = Modifier.weight(1f)) { Text("Очистить память") }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(messages) { _, line ->
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (line.role == "user") Color(0xFF292442) else Color(0xFF172B2B)), shape = RoundedCornerShape(14.dp)) {
                     Column(Modifier.padding(10.dp)) {
@@ -105,13 +113,13 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
             Text("Память: ${memories.size} фактов · примеры: ${examples.size}")
             OutlinedTextField(memoryText, { memoryText = it }, Modifier.fillMaxWidth(), label = { Text("Факт для памяти") })
             Button(onClick = {
-                if (memoryText.isNotBlank()) { memories = (memories + memoryText.trim()).distinct().takeLast(100); store.write("memories", memories); memoryText = "" }
+                if (memoryText.isNotBlank()) { memories = (memories + memoryText.trim().take(2_000)).distinct().takeLast(100); store.write("memories", memories); memoryText = "" }
             }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить факт") }
             OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Если пользователь пишет…") })
             OutlinedTextField(taughtReply, { taughtReply = it }, Modifier.fillMaxWidth(), label = { Text("Отвечай так…") })
             Button(onClick = {
                 if (phrase.isNotBlank() && taughtReply.isNotBlank()) {
-                    examples = (examples + (phrase.trim() to taughtReply.trim())).takeLast(100)
+                    examples = (examples + (phrase.trim().take(500) to taughtReply.trim().take(2_000))).takeLast(100)
                     store.write("examples", examples.map { "${it.first}|${it.second}" })
                     phrase = ""; taughtReply = ""
                 }
