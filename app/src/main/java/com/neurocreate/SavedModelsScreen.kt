@@ -92,7 +92,7 @@ object SavedNetworkStore {
     }
 
     private fun persist(context: Context, entries: List<SavedNetworkEntry>) {
-        val encoded = entries.joinToString("\\n") { entry ->
+        val encoded = entries.joinToString("\n") { entry ->
             Base64.encodeToString(entry.name.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP) +
                 "|" + entry.fileName + "|" + entry.createdAt
         }
@@ -120,7 +120,7 @@ fun SavedModelsScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(entries, key = { it.fileName }) { entry ->
