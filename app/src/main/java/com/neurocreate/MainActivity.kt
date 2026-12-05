@@ -16,8 +16,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,13 +91,55 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var predictions by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var expectedValues by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
+    var trainingJob by remember { mutableStateOf<Job?>(null) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val modelExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val model = trainedNetwork
+        if (uri != null && model != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use(model::writeTo) ?: error("Не удалось создать файл")
+            }.onFailure { errorMessage = it.message ?: "Не удалось сохранить модель" }
+        }
+    }
+    val modelImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 10 * 1024 * 1024) { "Файл модели слишком большой (максимум 10 МБ)" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: error("Не удалось открыть файл модели")
+                DenseNetwork.readFrom(bytes.inputStream())
+            }.onSuccess { model ->
+                trainedNetwork = model
+                architecture = model.config.hiddenLayers.joinToString(",")
+                rateText = model.config.learningRate.toString()
+                batchText = model.config.batchSize.toString()
+                optimizer = model.config.optimizer
+                activation = model.config.activation
+                status = "Модель импортирована. Можно продолжить обучение на совместимом наборе данных."
+                page = 2
+            }.onFailure { errorMessage = it.message ?: "Не удалось загрузить модель" }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
-                dataset = importCsv(uri)
-                datasetName = "Импортированный CSV"
-                validationDataset = emptyList()
+                val imported = importCsv(uri).shuffled(kotlin.random.Random(42))
+                val split = if (imported.size >= 5) (imported.size * 0.8).toInt().coerceIn(1, imported.lastIndex) else imported.size
+                dataset = imported.take(split)
+                validationDataset = imported.drop(split)
+                datasetName = "Импортированный CSV (80/20)"
                 resultIsCalculator = false
                 status = "Загружено примеров: ${dataset.size}"
                 errorMessage = null
@@ -258,7 +305,8 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("Эпоха: $progress / $totalEpochs")
-                    Text("Loss: ${"%.6f".format(loss)}")
+                    Text("Train Loss: ${"%.6f".format(loss)}")
+                    history.lastOrNull()?.let { Text("Validation Loss: ${"%.6f".format(it.validationLoss)} · Validation MAE: ${"%.6f".format(it.validationMae)}") }
                     Button(
                         enabled = !isTraining,
                         onClick = {
@@ -310,15 +358,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             history = emptyList()
                             errorMessage = null
                             status = "Идёт обучение на устройстве…"
-                            scope.launch {
+                            trainingJob = scope.launch {
                                 try {
-                                    val result = withContext(Dispatchers.Default) {
-                                        val network = DenseNetwork(
-                                            dataSnapshot.first().first.size,
-                                            dataSnapshot.first().second.size,
-                                            config
-                                        )
-                                        network.train(
+                                    val trained = withContext(Dispatchers.Default) {
+                                        val workerContext = currentCoroutineContext()
+                                        val network = trainedNetwork?.takeIf { it.inputSize == dataSnapshot.first().first.size && it.outputSize == dataSnapshot.first().second.size && it.config.hiddenLayers == validLayers }
+                                            ?: DenseNetwork(dataSnapshot.first().first.size, dataSnapshot.first().second.size, config)
+                                        val result = network.train(
                                             dataSnapshot.map { it.first },
                                             dataSnapshot.map { it.second },
                                             epochCount,
@@ -329,9 +375,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                                 }
                                             },
                                             validationSnapshot.map { it.first },
-                                            validationSnapshot.map { it.second }
+                                            validationSnapshot.map { it.second },
+                                            ensureActive = { workerContext.ensureActive() }
                                         )
+                                        network to result
                                     }
+                                    trainedNetwork = trained.first
+                                    val result = trained.second
                                     resultScale = activeScale
                                     resultIsCalculator = calculatorMode
                                     history = result.history
@@ -339,16 +389,20 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     expectedValues = result.expected
                                     status = "Обучение завершено"
                                     page = 2
+                                } catch (e: CancellationException) {
+                                    status = "Обучение отменено"
                                 } catch (e: Exception) {
                                     errorMessage = e.message ?: "Ошибка обучения"
                                     status = "Обучение остановлено"
                                 } finally {
                                     isTraining = false
+                                    trainingJob = null
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (isTraining) "Обучение…" else "Начать обучение") }
+                    if (isTraining) OutlinedButton(onClick = { trainingJob?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text(
                         "Важно: длительное обучение расходует заряд и нагревает телефон. Начинай с небольших наборов данных и архитектур.",
@@ -364,9 +418,15 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     if (history.isEmpty()) {
                         Text("Пока нет результатов. Запусти обучение.")
                     } else {
-                        Text("Последний Loss: ${"%.6f".format(history.last().loss)}")
-                        Text("График ошибки")
+                        Text("Train Loss: ${"%.6f".format(history.last().loss)}")
+                        Text("Validation Loss: ${"%.6f".format(history.last().validationLoss)}")
+                        Text("Validation MAE: ${"%.6f".format(history.last().validationMae)}")
+                        Text("График ошибки (обучение и проверка)")
                         LossChart(history)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { modelExporter.launch("neuro-create.ncrm") }, enabled = trainedNetwork != null, modifier = Modifier.weight(1f)) { Text("Экспорт модели") }
+                            OutlinedButton(onClick = { modelImporter.launch(arrayOf("application/octet-stream", "application/*", "*/*")) }, modifier = Modifier.weight(1f)) { Text("Импорт модели") }
+                        }
                         Text(
                             if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
                             style = MaterialTheme.typography.titleMedium
