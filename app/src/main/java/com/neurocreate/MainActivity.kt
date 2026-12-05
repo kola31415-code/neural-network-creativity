@@ -116,7 +116,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         val count = stream.read(buffer)
                         if (count < 0) break
                         total += count
-                        require(total <= 10 * 1024 * 1024) { "Файл модели слишком большой (максимум 10 МБ)" }
+                        require(total <= 64 * 1024 * 1024) { "Файл модели слишком большой (максимум 64 МБ)" }
                         output.write(buffer, 0, count)
                     }
                     output.toByteArray()
