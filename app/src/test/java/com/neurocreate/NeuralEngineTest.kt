@@ -94,6 +94,39 @@ class NeuralEngineTest {
         }
     }
 
+
+    @Test
+    fun englishDraughtsMenMayCaptureBackwards() {
+        val board = IntArray(32)
+        val from = DraughtsEngine.indexAt(4, 3)!!
+        val enemy = DraughtsEngine.indexAt(5, 4)!!
+        val landing = DraughtsEngine.indexAt(6, 5)!!
+        board[from] = 1
+        board[enemy] = -1
+
+        assertTrue(landing in DraughtsEngine.legalDestinations(board, from))
+        val moved = DraughtsEngine.playerMoves(board, from, landing)!!
+        assertEquals(1, moved[landing])
+        assertEquals(0, moved[enemy])
+    }
+
+    @Test
+    fun crowningEndsTheMoveInEnglishDraughts() {
+        val board = IntArray(32)
+        val from = DraughtsEngine.indexAt(2, 1)!!
+        val firstEnemy = DraughtsEngine.indexAt(1, 2)!!
+        val secondEnemy = DraughtsEngine.indexAt(1, 4)!!
+        val landing = DraughtsEngine.indexAt(0, 3)!!
+        board[from] = 1
+        board[firstEnemy] = -1
+        board[secondEnemy] = -1
+
+        val moved = DraughtsEngine.playerMoves(board, from, landing)!!
+        assertEquals(2, moved[landing])
+        assertEquals(0, moved[firstEnemy])
+        assertEquals(-1, moved[secondEnemy])
+    }
+
     @Test
     fun rejectsTrainingThatExceedsDeviceWorkBudget() {
         val network = DenseNetwork(2, 1, TrainingConfig(hiddenLayers = listOf(4)))
