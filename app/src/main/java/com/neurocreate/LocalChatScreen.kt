@@ -64,9 +64,12 @@ private class OfflineChatStore(context: Context) {
         return String(cipher.doFinal(encrypted), Charsets.UTF_8)
     }
 
-    fun read(key: String): List<String> = prefs.getString(key, "").orEmpty().lineSequence()
-        .filter { it.isNotBlank() }
-        .mapNotNull { runCatching { decrypt(it) }.getOrNull() }.toList()
+    fun read(key: String): List<String> {
+        val stored = prefs.getString(key, "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
+        val decoded = stored.mapNotNull { runCatching { decrypt(it) }.getOrNull() }
+        if (stored.any { !it.startsWith("enc:") } && decoded.isNotEmpty()) write(key, decoded)
+        return decoded
+    }
 
     fun write(key: String, values: List<String>) {
         prefs.edit().putString(key, values.joinToString("\n", transform = ::encrypt)).apply()
@@ -133,7 +136,7 @@ fun LocalChatScreen(modifier: Modifier = Modifier) {
         if (value.lowercase().startsWith("запомни:")) {
             val fact = value.substringAfter(':').trim()
             if (fact.isNotBlank()) {
-                memories = (memories + fact).distinct().takeLast(100)
+                memories = (memories + fact.take(2_000)).distinct().takeLast(100)
                 store.write("memories", memories)
             }
         }
