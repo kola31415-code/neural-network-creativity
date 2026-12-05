@@ -84,7 +84,7 @@ private object DraughtsEngine {
         val options = allMoves(b, side)
         if (depth == 0 || options.isEmpty()) return evaluate(b) + if (options.isEmpty()) -side * 10_000 else 0
         var alpha = alpha0; var beta = beta0
-        if (side == -1) {
+        if (side == 1) {
             var best = Int.MIN_VALUE
             for (line in options) { best = maxOf(best, search(apply(b, line, side), -side, depth - 1, alpha, beta)); alpha = maxOf(alpha, best); if (beta <= alpha) break }
             return best
@@ -95,7 +95,7 @@ private object DraughtsEngine {
         }
     }
     fun legalDestinations(board: IntArray, from: Int): Set<Int> =
-        allMoves(board, 1).flatten().filter { it.from == from }.map { it.to }.toSet()
+        allMoves(board, 1).filter { it.first().from == from }.map { it.last().to }.toSet()
     fun playerMoves(board: IntArray, from: Int, to: Int): IntArray? {
         val line = allMoves(board, 1).firstOrNull { it.first().from == from && it.last().to == to } ?: return null
         return apply(board, line, 1)
