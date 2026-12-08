@@ -25,7 +25,7 @@ class CharacterLanguageModel private constructor(
         require(learningRate.isFinite() && learningRate in 0.0001..0.2) { "Недопустимая скорость обучения" }
         val sequences = examples.map { (input, output) ->
             require(input.isNotBlank() && output.isNotBlank()) { "Вход и выход не должны быть пустыми" }
-            CharacterTokenizer.encode("Вход: $input\nВыход: $output\n\n")
+            CharacterTokenizer.encode("Вход: $input\nВыход: $output\n\n") + CharacterTokenizer.endToken
         }.filter { it.size >= 2 }
         require(sequences.isNotEmpty()) { "Недостаточно символов для обучения" }
         require(sequences.sumOf { it.size.toLong() } <= 200_000L) { "Набор слишком велик для одного запуска обучения" }
@@ -180,9 +180,10 @@ internal object CharacterTokenizer {
         "0123456789.,!?;:-_+=*/\\()[]{}<>\"'~@#$%^&|№€₽…—–\n\r\t"
     private val characters = ALPHABET.toList().distinct()
     private val indices = characters.withIndex().associate { it.value to it.index }
-    val size: Int = characters.size + 1
+    val size: Int = characters.size + 2
+    val unknownToken: Int = size - 2
     val endToken: Int = size - 1
     val signature: String = ALPHABET
-    fun encode(text: String): IntArray = text.map { indices[it] ?: endToken }.toIntArray()
+    fun encode(text: String): IntArray = text.map { indices[it] ?: unknownToken }.toIntArray()
     fun decode(token: Int): Char = characters.getOrNull(token) ?: '�'
 }
