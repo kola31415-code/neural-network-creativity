@@ -170,12 +170,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ", "Шашки", "Мои сети").forEachIndexed { index, label ->
+                    listOf(0 to "Создание", 2 to "Результат", 3 to "Чат ИИ", 4 to "Шашки", 5 to "Мои сети").forEachIndexed { index, item ->
                         NavigationBarItem(
-                            selected = page == index,
-                            onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁", "✦", "♟", "▦")[index]) },
-                            label = { Text(label) }
+                            selected = page == item.first || (item.first == 0 && page == 1),
+                            onClick = { page = item.first },
+                            icon = { Text(listOf("⚙", "⌁", "✦", "♟", "▦")[index]) },
+                            label = { Text(item.second) }
                         )
                     }
                 }
@@ -474,7 +474,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         }
                     }
                 }
-                3 -> LocalChatScreen(modifier = Modifier.padding(padding))
+                3 -> CharacterAiScreen(modifier = Modifier.padding(padding))
                 4 -> CheckersScreen(modifier = Modifier.padding(padding))
                 5 -> SavedModelsScreen(
                     modifier = Modifier.padding(padding),
