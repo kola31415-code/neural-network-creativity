@@ -46,12 +46,19 @@ class DenseNetwork(
     init {
         require(inputSize in 1..256 && outputSize in 1..32)
         require(config.hiddenLayers.size in 1..8 && config.hiddenLayers.all { it in 1..256 })
+        require(config.epochs in 1..100_000)
+        require(config.learningRate.isFinite() && config.learningRate in 1e-6..1.0)
         require(sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b } <= 500_000L)
         val random = Random(seed)
         for (l in 0 until sizes.lastIndex) {
             val fanIn = sizes[l]
             val fanOut = sizes[l + 1]
-            val scale = kotlin.math.sqrt(2.0 / fanIn)
+            // He initialization suits ReLU; Xavier keeps sigmoid/tanh from saturating.
+            val scale = when (config.activation) {
+                Activation.RELU -> kotlin.math.sqrt(2.0 / fanIn)
+                Activation.SIGMOID, Activation.TANH, Activation.LINEAR ->
+                    kotlin.math.sqrt(2.0 / (fanIn + fanOut))
+            }
             weights += Array(fanOut) { DoubleArray(fanIn) { (random.nextDouble() * 2.0 - 1.0) * scale } }
             biases += DoubleArray(fanOut)
             mW += Array(fanOut) { DoubleArray(fanIn) }
