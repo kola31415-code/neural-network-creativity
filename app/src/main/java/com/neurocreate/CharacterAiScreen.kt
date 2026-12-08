@@ -19,6 +19,14 @@ import java.io.File
 private data class CharacterExample(val input: String, val output: String)
 private data class CharacterMessage(val user: String, val assistant: String)
 
+private fun persistCharacterModel(file: File, model: CharacterLanguageModel) {
+    val directory = file.parentFile ?: error("Не удалось определить хранилище модели")
+    require(directory.exists() || directory.mkdirs()) { "Не удалось создать внутреннее хранилище модели" }
+    val temporary = File(directory, file.name + ".tmp")
+    temporary.outputStream().buffered().use(model::writeTo)
+    require(temporary.renameTo(file)) { "Не удалось сохранить модель" }
+}
+
 @Composable
 fun CharacterAiScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -73,7 +81,12 @@ fun CharacterAiScreen(modifier: Modifier = Modifier) {
                     )
                     Button(enabled = !isTraining && !isGenerating, onClick = {
                         runCatching { CharacterLanguageModel.create(hiddenSize = hiddenSize.toIntOrNull() ?: 64) }
-                            .onSuccess { model = it; lastLoss = null; status = "Создана новая сеть со случайными весами. Она ещё ничего не знает." }
+                            .onSuccess { fresh ->
+                                model = fresh; lastLoss = null
+                                runCatching { persistCharacterModel(modelFile, fresh) }
+                                    .onSuccess { status = "Создана сеть со случайными весами и сохранена на телефоне. Она ещё ничего не знает." }
+                                    .onFailure { status = it.message ?: "Не удалось сохранить начальные веса" }
+                            }
                             .onFailure { status = it.message ?: "Не удалось создать сеть" }
                     }) { Text("С нуля") }
                 }
@@ -121,11 +134,7 @@ fun CharacterAiScreen(modifier: Modifier = Modifier) {
                             withContext(Dispatchers.Default) {
                                 active.train(examples.map { it.input to it.output }, count) { _, value -> loss = value }
                             }
-                            val directory = modelFile.parentFile
-                            require(directory != null && (directory.exists() || directory.mkdirs())) { "Не удалось создать внутреннее хранилище модели" }
-                            val temp = File(directory, "current.ncrm.tmp")
-                            temp.outputStream().buffered().use(active::writeTo)
-                            require(temp.renameTo(modelFile)) { "Не удалось атомарно сохранить модель" }
+                            persistCharacterModel(modelFile, active)
                             lastLoss = loss
                             status = "Обучение завершено. Веса обновлены и сохранены. Можно дообучать дальше."
                         } catch (error: Throwable) {
