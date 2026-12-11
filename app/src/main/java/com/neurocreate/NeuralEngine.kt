@@ -28,8 +28,8 @@ data class CalculatorDataset(
 
 class DenseNetwork(
     inputSize: Int,
-    private val outputSize: Int,
-    private val config: TrainingConfig,
+    internal val outputSize: Int,
+    internal val config: TrainingConfig,
     seed: Int = 42
 ) {
     private val sizes = listOf(inputSize) + config.hiddenLayers + outputSize
@@ -44,7 +44,7 @@ class DenseNetwork(
     private var step = 0
 
     init {
-        require(inputSize in 1..256 && outputSize in 1..32)
+        require(inputSize in 1..256 && outputSize in 1..128)
         require(config.hiddenLayers.size in 1..8 && config.hiddenLayers.all { it in 1..256 })
         require(sizes.zipWithNext().sumOf { (a, b) -> a.toLong() * b + b } <= 500_000L)
         val random = Random(seed)
@@ -60,6 +60,27 @@ class DenseNetwork(
             vB += DoubleArray(fanOut)
             sW += Array(fanOut) { DoubleArray(fanIn) }
             sB += DoubleArray(fanOut)
+        }
+    }
+
+
+    internal fun inputSizeForStorage(): Int = sizes.first()
+    internal fun outputSizeForStorage(): Int = outputSize
+    internal fun configForStorage(): TrainingConfig = config
+    internal fun exportParameters(): List<DoubleArray> = weights.indices.map { layer ->
+        val flat = ArrayList<Double>()
+        weights[layer].forEach { row -> row.forEach { flat += it } }
+        biases[layer].forEach { flat += it }
+        flat.toDoubleArray()
+    }
+    internal fun importParameters(parameters: List<DoubleArray>) {
+        require(parameters.size == weights.size)
+        weights.indices.forEach { layer ->
+            val expected = weights[layer].sumOf { it.size } + biases[layer].size
+            require(parameters[layer].size == expected && parameters[layer].all(Double::isFinite))
+            var cursor = 0
+            weights[layer].forEach { row -> row.indices.forEach { i -> row[i] = parameters[layer][cursor++] } }
+            biases[layer].indices.forEach { i -> biases[layer][i] = parameters[layer][cursor++] }
         }
     }
 
@@ -105,7 +126,7 @@ class DenseNetwork(
             "Слишком большой объём вычислений для одного запуска"
         }
         require(inputs.all { it.size == sizes.first() && it.all(Double::isFinite) })
-        require(targets.all { it.size == outputSize && it.all(Double::isFinite) })
+        require(outputSize in 1..128 && targets.all { it.size == outputSize && it.all(Double::isFinite) })
         require(validationInputs.size <= 5_000 && validationInputs.size == validationTargets.size)
         require(validationInputs.size.toLong() * parameterCount <= 25_000_000L) {
             "Слишком большой объём проверочных вычислений"

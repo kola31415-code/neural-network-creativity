@@ -1,0 +1,238 @@
+package com.neurocreate
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class NeuroCreateV2Activity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { ChatFirstApp(filesDir.absolutePath) }
+    }
+}
+
+private data class PairRow(val id: Long, val prompt: String, val answer: String)
+private data class ChatLine(val user: Boolean, val text: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatFirstApp(directory: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
+    var tab by remember { mutableIntStateOf(0) }
+    var pairs by remember { mutableStateOf(listOf(PairRow(1, "Привет", "Привет! Чем могу помочь?"))) }
+    var prompt by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("") }
+    var modelName by remember { mutableStateOf("Моя первая сеть") }
+    var epochs by remember { mutableStateOf("20") }
+    var hidden by remember { mutableStateOf("32") }
+    var training by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var loss by remember { mutableDoubleStateOf(0.0) }
+    var chart by remember { mutableStateOf(emptyList<TrainingPoint>()) }
+    var status by remember { mutableStateOf("Добавь примеры запросов и ответов") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var models by remember { mutableStateOf(store.list()) }
+    var active by remember { mutableStateOf<StoredCharacterModel?>(null) }
+    var chatInput by remember { mutableStateOf("") }
+    var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
+    var generating by remember { mutableStateOf(false) }
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
+        background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
+    )) {
+        Scaffold(
+            topBar = { TopAppBar(title = { Text("Нейро Криэйт") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
+            bottomBar = {
+                NavigationBar {
+                    listOf("Обучение", "Чат", "Модели", "Данные").forEachIndexed { i, label ->
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("⚙", "◉", "▣", "⌁")[i]) }, label = { Text(label) })
+                    }
+                }
+            },
+            containerColor = Color(0xFF0D1020)
+        ) { padding ->
+            when (tab) {
+                0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
+                    Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть учится продолжать текст посимвольно.")
+                    OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(prompt, { prompt = it }, label = { Text("Запрос пользователя") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(answer, { answer = it }, label = { Text("Ожидаемый ответ нейросети") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Button(onClick = {
+                        if (prompt.isBlank() || answer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
+                        else { pairs = pairs + PairRow(System.currentTimeMillis(), prompt.trim(), answer.trim()); prompt = ""; answer = ""; error = null }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Добавить пару в обучающие данные") }
+                    Text("Примеров: ${pairs.size}", style = MaterialTheme.typography.titleMedium)
+                    pairs.forEach { row ->
+                        ElevatedCard {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Запрос: ${row.prompt}", style = MaterialTheme.typography.bodyMedium)
+                                Text("Ответ: ${row.answer}", color = Color(0xFF54D6C7))
+                                TextButton(onClick = { pairs = pairs.filterNot { it.id == row.id } }) { Text("Удалить") }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(epochs, { epochs = it.filter(Char::isDigit).take(3) }, label = { Text("Эпохи") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейроны слоя") }, modifier = Modifier.weight(1f), singleLine = true)
+                    }
+                    Text("Алфавит токенов: русские и английские буквы, цифры, пробел, знаки препинания. Один токен — один символ.")
+                    Button(enabled = !training && pairs.isNotEmpty(), onClick = {
+                        val epochCount = epochs.toIntOrNull()
+                        val neuronCount = hidden.toIntOrNull()
+                        if (modelName.isBlank() || epochCount !in 1..100 || neuronCount !in 8..64) {
+                            error = "Укажи название, 1–100 эпох и 8–64 нейрона."; return@Button
+                        }
+                        training = true; progress = 0; loss = 0.0; chart = emptyList(); error = null
+                        status = "Подготовка символьных токенов…"
+                        val data = pairs.map { it.prompt to it.answer }
+                        val name = modelName.trim()
+                        scope.launch {
+                            try {
+                                val trained = withContext(Dispatchers.Default) {
+                                    CharacterLanguageModel.train(data, epochCount!!, neuronCount!!) { e, l ->
+                                        scope.launch { progress = e; loss = l }
+                                    }
+                                }
+                                val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
+                                active = saved; models = store.list(); chart = trained.history
+                                status = "Обучение завершено. Модель сохранена на устройстве."
+                                messages = listOf(ChatLine(false, "Я — ${saved.name}. Можешь начать диалог.")); tab = 1
+                            } catch (e: Exception) { error = e.message ?: "Не удалось обучить модель"; status = "Ошибка обучения" }
+                            finally { training = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (training) "Обучение…" else "Обучить и сохранить нейросеть") }
+                    Text(status)
+                    if (training) {
+                        LinearProgressIndicator(progress = { (progress.toFloat() / (epochs.toIntOrNull() ?: 20).coerceAtLeast(1)).coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth())
+                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)}")
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Text("Обучение выполняется локально на телефоне. Чем разнообразнее примеры, тем лучше сеть сможет обобщать.")
+                }
+                1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
+                    Text("Чат с обученной нейросетью", style = MaterialTheme.typography.headlineSmall)
+                    Text(active?.name ?: "Модель не выбрана", color = Color(0xFF54D6C7))
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(messages) { line ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.user) Arrangement.End else Arrangement.Start) {
+                                Surface(color = if (line.user) Color(0xFF343052) else Color(0xFF20283A), shape = MaterialTheme.shapes.large) {
+                                    Text(line.text, Modifier.padding(12.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (generating) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        OutlinedTextField(chatInput, { chatInput = it }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
+                        Button(enabled = active != null && chatInput.isNotBlank() && !generating, onClick = {
+                            val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
+                            val model = active!!.model
+                            scope.launch {
+                                val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
+                                messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
+                                generating = false
+                            }
+                        }) { Text("Отправить") }
+                    }
+                    Text("Символьная генерация — экспериментальная: ответы ограничены тем, чему сеть научилась на твоих примерах.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                }
+                2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
+                    Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
+                    if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
+                    models.forEach { model ->
+                        ElevatedCard {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(model.name, style = MaterialTheme.typography.titleMedium)
+                                Text("Символьная сеть · ${model.tokenCount} токенов", color = Color.LightGray)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        scope.launch {
+                                            active = withContext(Dispatchers.IO) { store.load(model.fileName) }
+                                            messages = listOf(ChatLine(false, "Модель «${model.name}» загружена. Напиши сообщение."))
+                                            tab = 1
+                                        }
+                                    }) { Text("Открыть чат") }
+                                    TextButton(onClick = {
+                                        store.delete(model.fileName); models = store.list()
+                                        if (active?.fileName == model.fileName) active = null
+                                    }) { Text("Удалить") }
+                                }
+                            }
+                        }
+                    }
+                    Button(onClick = { models = store.list() }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
+                }
+                else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
+                    Text("Количество обучающих пар: ${pairs.size}")
+                    Text("Количество символов в запросах: ${pairs.sumOf { it.prompt.length }}")
+                    Text("Количество символов в ожидаемых ответах: ${pairs.sumOf { it.answer.length }}")
+                    Text("Распределение токенов в наборе")
+                    TokenDistribution(pairs)
+                    Text("График Loss последнего обучения")
+                    if (chart.isEmpty()) Text("График появится после обучения.") else {
+                        Text("Начальный Loss: ${"%.5f".format(chart.first().loss)} · Последний: ${"%.5f".format(chart.last().loss)}")
+                        LossChartV2(chart)
+                    }
+                    Text("Пары данных")
+                    pairs.forEachIndexed { i, p -> Text("${i+1}. «${p.prompt}» → «${p.answer}»") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenDistribution(rows: List<PairRow>) {
+    val counts = remember(rows) { rows.flatMap { (it.prompt + it.answer).lowercase().toList() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(18) }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        counts.forEach { entry ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(if (entry.key == ' ') "␠" else entry.key.toString(), Modifier.width(28.dp))
+                Box(Modifier.weight(1f).height(9.dp)) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val maxCount = counts.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1
+                        drawRect(Color(0xFF9B8CFF), size = androidx.compose.ui.geometry.Size(size.width * entry.value / maxCount, size.height))
+                    }
+                }
+                Text(" ${entry.value}", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        if (counts.isEmpty()) Text("Добавь данные, чтобы увидеть распределение.")
+    }
+}
+
+@Composable
+private fun LossChartV2(points: List<TrainingPoint>) {
+    Canvas(Modifier.fillMaxWidth().height(190.dp)) {
+        if (points.size < 2) return@Canvas
+        val maxY = points.maxOf { it.loss }.coerceAtLeast(1e-8)
+        val minY = points.minOf { it.loss }
+        val range = (maxY - minY).coerceAtLeast(1e-8)
+        val path = androidx.compose.ui.graphics.Path()
+        points.forEachIndexed { i, p ->
+            val x = size.width * i / (points.size - 1)
+            val y = size.height * (1.0 - (p.loss - minY) / range)
+            if (i == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+        }
+        drawPath(path, Color(0xFF54D6C7), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+    }
+}
