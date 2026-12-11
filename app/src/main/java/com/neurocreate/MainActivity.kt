@@ -66,6 +66,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var modelName by remember { mutableStateOf("Моя первая MLP") }
     var modelStatus by remember { mutableStateOf("") }
     var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
+    var selectedModelFile by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         savedModels = withContext(Dispatchers.IO) { runCatching { denseStore.list() }.getOrDefault(emptyList()) }
     }
@@ -243,6 +244,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                 ) {
                     Text("Обучение", style = MaterialTheme.typography.headlineSmall)
                     Text(status)
+                    if (selectedModelFile != null) {
+                        Text(
+                            "Режим дообучения: будут изменяться веса загруженной модели. Для новой сети сначала нажми «Сбросить выбор модели» в разделе «Результат».",
+                            color = Color(0xFF54D6C7),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     val totalEpochs = (epochsText.toIntOrNull() ?: 1000).coerceAtLeast(1)
                     LinearProgressIndicator(
                         progress = { (progress.toFloat() / totalEpochs).coerceIn(0f, 1f) },
@@ -292,6 +300,19 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             }
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
+                            val loadedNetwork = trainedNetwork
+                            val continueExisting = selectedModelFile != null
+                            if (continueExisting) {
+                                val existingConfig = loadedNetwork?.configForStorage()
+                                if (loadedNetwork == null ||
+                                    loadedNetwork.inputSizeForStorage() != inputCount ||
+                                    loadedNetwork.outputSizeForStorage() != outputCount ||
+                                    existingConfig?.hiddenLayers != validLayers
+                                ) {
+                                    errorMessage = "Для дообучения нужны данные с теми же входами и выходами, а также та же архитектура. Загрузи подходящий набор или верни исходные слои."
+                                    return@Button
+                                }
+                            }
                             val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
                             isTraining = true
                             progress = 0
@@ -302,11 +323,15 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             scope.launch {
                                 try {
                                     val trained = withContext(Dispatchers.Default) {
-                                        val network = DenseNetwork(
-                                            dataSnapshot.first().first.size,
-                                            dataSnapshot.first().second.size,
-                                            config
-                                        )
+                                        val network = if (continueExisting) {
+                                            requireNotNull(loadedNetwork)
+                                        } else {
+                                            DenseNetwork(
+                                                dataSnapshot.first().first.size,
+                                                dataSnapshot.first().second.size,
+                                                config
+                                            )
+                                        }
                                         val trainingResult = network.train(
                                             dataSnapshot.map { it.first },
                                             dataSnapshot.map { it.second },
@@ -329,7 +354,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     history = result.history
                                     predictions = result.predictions
                                     expectedValues = result.expected
-                                    status = "Обучение завершено"
+                                    status = if (continueExisting) "Дообучение завершено" else "Обучение завершено"
                                     page = 2
                                 } catch (e: Exception) {
                                     errorMessage = e.message ?: "Ошибка обучения"
@@ -393,16 +418,32 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val network = trainedNetwork ?: return@Button
                             scope.launch {
                                 try {
-                                    val saved = withContext(Dispatchers.IO) { denseStore.save(modelName, network) }
+                                    val saved = withContext(Dispatchers.IO) {
+                                        denseStore.save(modelName, network, selectedModelFile)
+                                    }
+                                    selectedModelFile = saved.fileName
                                     savedModels = withContext(Dispatchers.IO) { denseStore.list() }
-                                    modelStatus = "Сохранено: ${saved.name}"
+                                    modelStatus = if (selectedModelFile == saved.fileName) {
+                                        "Модель сохранена: ${saved.name}"
+                                    } else {
+                                        "Создана модель: ${saved.name}"
+                                    }
                                 } catch (e: Exception) {
                                     modelStatus = e.message ?: "Не удалось сохранить модель"
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Сохранить обученную сеть") }
+                    ) { Text(if (selectedModelFile == null) "Сохранить обученную сеть" else "Обновить сохранённую модель") }
+                    if (selectedModelFile != null) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedModelFile = null
+                                modelStatus = "Выбрана новая сеть. Следующее обучение начнётся с нуля."
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Сбросить выбор модели") }
+                    }
                     if (modelStatus.isNotBlank()) Text(modelStatus, color = Color(0xFF54D6C7))
                     Text("Модели на устройстве: ${savedModels.size}", style = MaterialTheme.typography.titleMedium)
                     if (savedModels.isEmpty()) Text("Сохранённых MLP пока нет.")
@@ -417,6 +458,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                             try {
                                                 val loaded = withContext(Dispatchers.IO) { denseStore.load(model.fileName) }
                                                 trainedNetwork = loaded.second
+                                                selectedModelFile = loaded.first.fileName
+                                                modelName = loaded.first.name
+                                                architecture = loaded.first.hiddenLayers.joinToString(", ")
+                                                rateText = loaded.second.configForStorage().learningRate.toString()
+                                                optimizer = loaded.second.configForStorage().optimizer
+                                                activation = loaded.second.configForStorage().activation
                                                 val compatibleExamples = dataset.filter {
                                                     it.first.size == loaded.first.inputSize &&
                                                         it.second.size == loaded.first.outputSize
