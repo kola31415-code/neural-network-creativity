@@ -258,7 +258,8 @@ class CharacterLanguageModel private constructor(
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         for (t in 1 until sequence.size) {
-                            val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
+                            // states[0] is already a zero vector; reuse it for the first token.
+                            val prev = states[t - 1]
                             val (h, p) = run {
                                 val hidden = DoubleArray(hiddenSize) { j ->
                                     tanh(bh[j] + wx[j][sequence[t - 1]] +
@@ -268,9 +269,12 @@ class CharacterLanguageModel private constructor(
                                     by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
                                 }
                                 val mx = logits.maxOrNull() ?: 0.0
-                                val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
-                                val sum = exps.sum().coerceAtLeast(1e-300)
-                                hidden to DoubleArray(vocab) { exps[it] / sum }
+                                val probabilities = DoubleArray(vocab) { j ->
+                                    exp((logits[j] - mx).coerceIn(-60.0, 0.0))
+                                }
+                                val sum = probabilities.sum().coerceAtLeast(1e-300)
+                                for (j in probabilities.indices) probabilities[j] /= sum
+                                hidden to probabilities
                             }
                             states[t] = h; probs[t] = p
                         }
