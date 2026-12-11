@@ -96,7 +96,7 @@ private fun ChatFirstApp(directory: String) {
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
                         val epochCount = epochs.toIntOrNull()
                         val neuronCount = hidden.toIntOrNull()
-                        if (modelName.isBlank() || epochCount !in 1..100 || neuronCount !in 8..64) {
+                        if (modelName.isBlank() || epochCount == null || epochCount !in 1..100 || neuronCount == null || neuronCount !in 8..64) {
                             error = "Укажи название, 1–100 эпох и 8–64 нейрона."; return@Button
                         }
                         training = true; progress = 0; loss = 0.0; chart = emptyList(); error = null
