@@ -134,7 +134,7 @@ private fun ChatFirstApp(directory: String) {
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
                                 active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
-                                status = "Обучение завершено. Модель сохранена на устройстве."
+                                status = if (stopSignal.get()) "Обучение остановлено. Текущая модель сохранена на устройстве." else "Обучение завершено. Модель сохранена на устройстве."
                                 messages = listOf(ChatLine(false, "Я — ${saved.name}. Можешь начать диалог.")); tab = 1
                             } catch (e: Exception) { error = e.message ?: "Не удалось обучить модель"; status = "Ошибка обучения" }
                             finally { training = false }
@@ -148,7 +148,7 @@ private fun ChatFirstApp(directory: String) {
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text("Обучение выполняется локально на телефоне. Чем разнообразнее примеры, тем лучше сеть сможет обобщать.")
+                    Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text("Чат с обученной нейросетью", style = MaterialTheme.typography.headlineSmall)
