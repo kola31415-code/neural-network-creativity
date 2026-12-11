@@ -1,6 +1,7 @@
 package com.neurocreate
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NeuroCreateV2Activity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,7 +41,10 @@ private fun ChatFirstApp(directory: String) {
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("Моя первая сеть") }
-    var epochs by remember { mutableStateOf("20") }
+    var targetError by remember { mutableStateOf("5") }
+    var errorPercent by remember { mutableDoubleStateOf(100.0) }
+    var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
+    val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
@@ -93,26 +98,32 @@ private fun ChatFirstApp(directory: String) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(epochs, { epochs = it.filter(Char::isDigit).take(3) }, label = { Text("Эпохи") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейроны слоя") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая ошибка, % (0 = режим 10 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
+                        OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейронов в рекуррентном слое") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
-                    Text("Алфавит токенов: русские и английские буквы, цифры, пробел, знаки препинания. Один токен — один символ.")
+                    EnumDropdownV2("Алгоритм градиентного спуска", optimizer, Optimizer.entries) { optimizer = it }
+                    Text("RNN: скрытое состояние переносит информацию через всю последовательность символов. Это не таблица переходов и не окно из двух символов.")
+                    OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Открыть конструктор сети по слоям (MLP)")
+                    }
+                    Text("Алфавит токенов: русские и английские буквы, цифры, пробел и знаки препинания. Один токен — один символ.")
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
-                        val epochCount = epochs.toIntOrNull()
+                        val target = targetError.trim().replace(',', '.').toDoubleOrNull()
                         val neuronCount = hidden.toIntOrNull()
-                        if (modelName.isBlank() || epochCount == null || epochCount !in 1..100 || neuronCount == null || neuronCount !in 8..64) {
-                            error = "Укажи название, 1–100 эпох и 8–64 нейрона."; return@Button
+                        if (modelName.isBlank() || target == null || !target.isFinite() || target !in 0.0..99.9 || neuronCount == null || neuronCount !in 8..128) {
+                            error = "Укажи название, целевую ошибку от 0 до 99,9% и 8–128 нейронов."; return@Button
                         }
-                        training = true; progress = 0; loss = 0.0; chart = emptyList(); error = null
+                        stopSignal.set(false)
+                        training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
                         status = "Подготовка символьных токенов…"
                         val data = pairs.map { it.prompt to it.answer }
                         val name = modelName.trim()
                         scope.launch {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
-                                    CharacterLanguageModel.train(data, epochCount!!, neuronCount!!) { e, l ->
-                                        scope.launch { progress = e; loss = l }
-                                    }
+                                    CharacterLanguageModel.train(data, neuronCount!!, 0.01, optimizer, target!!) { e, l, errorRate ->
+                                        scope.launch { progress = e; loss = l; errorPercent = errorRate }
+                                    } { stopSignal.get() }
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
                                 active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
@@ -124,8 +135,10 @@ private fun ChatFirstApp(directory: String) {
                     }, modifier = Modifier.fillMaxWidth()) { Text(if (training) "Обучение…" else "Обучить и сохранить нейросеть") }
                     Text(status)
                     if (training) {
-                        LinearProgressIndicator(progress = { (progress.toFloat() / (epochs.toIntOrNull() ?: 20).coerceAtLeast(1)).coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)}")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text(if (targetError.toDoubleOrNull() == 0.0) "Режим 0%: проверка каждые 10 000 эпох, максимум 5 повторов после первой проверки." else "Обучение продолжается до достижения заданной ошибки или ручной остановки.")
+                        OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text("Обучение выполняется локально на телефоне. Чем разнообразнее примеры, тем лучше сеть сможет обобщать.")
@@ -155,7 +168,7 @@ private fun ChatFirstApp(directory: String) {
                             }
                         }) { Text("Отправить") }
                     }
-                    Text("Символьная генерация — экспериментальная: ответы ограничены тем, чему сеть научилась на твоих примерах.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                    Text("Рекуррентная символьная сеть обучается переносить скрытое состояние по последовательности. Качество зависит от объёма и разнообразия примеров.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 }
                 2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
@@ -238,5 +251,17 @@ private fun LossChartV2(points: List<TrainingPoint>) {
             if (i == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
         }
         drawPath(path, Color(0xFF54D6C7), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T : Enum<T>> EnumDropdownV2(label: String, selected: T, options: List<T>, onSelect: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(value = selected.name, onValueChange = {}, readOnly = true, label = { Text(label) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option -> DropdownMenuItem(text = { Text(option.name) }, onClick = { onSelect(option); expanded = false }) }
+        }
     }
 }
