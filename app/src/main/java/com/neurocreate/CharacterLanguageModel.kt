@@ -190,7 +190,7 @@ class CharacterLanguageModel private constructor(
                     var correct = 0
                     var count = 0
                     sequences.shuffled(random).forEach { sequence ->
-                        if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                        if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         for (t in 1 until sequence.size) {
