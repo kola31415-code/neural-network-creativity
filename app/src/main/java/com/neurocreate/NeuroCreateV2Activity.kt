@@ -113,8 +113,8 @@ private fun ChatFirstApp(directory: String) {
                         val target = targetError.trim().replace(',', '.').toDoubleOrNull()
                         val neuronCount = hidden.toIntOrNull()
                         val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
-                        if (modelName.isBlank() || target == null || !target.isFinite() || target !in 0.0..99.9 || neuronCount == null || neuronCount !in 8..128 || learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0) {
-                            error = "Укажи название, целевую ошибку от 0 до 99,9% и 8–128 нейронов."; return@Button
+                        if (modelName.isBlank() || target == null || !target.isFinite() || target !in 0.0..100.0 || neuronCount == null || neuronCount !in 8..128 || learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0) {
+                            error = "Укажи название, целевую ошибку от 0 до 100% и 8–128 нейронов."; return@Button
                         }
                         stopSignal.set(false)
                         training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
