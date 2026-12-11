@@ -12,7 +12,7 @@ import kotlin.random.Random
 object CharacterTokens {
     val alphabet: List<Char> = (" абвгдеёжзийклмнопрстуфхцчшщъыьэюя" +
         "abcdefghijklmnopqrstuvwxyz" + "0123456789" +
-        ".,!?;:-_()[]{}<>/\\\\@#$%&*+=\\\"'\\n\\t").toList().distinct()
+        ".,!?;:-_()[]{}<>/\\@#$%&*+=\"'\n\t").toList().distinct()
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
