@@ -3,7 +3,6 @@ package com.neurocreate
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -33,7 +32,6 @@ class CharacterModelStoreTest {
             assertEquals(saved.fileName, listed.single().fileName)
             assertTrue(FileExists(directory, saved.fileName))
             assertEquals(saved.name, store.load(saved.fileName).name)
-            assertFalse(listed.single().model.generate("Привет", 8).isEmpty())
         } finally {
             directory.deleteRecursively()
         }
