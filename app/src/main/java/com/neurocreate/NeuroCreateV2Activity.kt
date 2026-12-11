@@ -42,6 +42,7 @@ private fun ChatFirstApp(directory: String) {
     var answer by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("Моя первая сеть") }
     var targetError by remember { mutableStateOf("5") }
+    var rateText by remember { mutableStateOf("0.01") }
     var errorPercent by remember { mutableDoubleStateOf(100.0) }
     var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
     val stopSignal = remember { AtomicBoolean(false) }
@@ -101,6 +102,7 @@ private fun ChatFirstApp(directory: String) {
                         OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая ошибка, % (0 = режим 10 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
                         OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейронов в рекуррентном слое") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
+                    OutlinedTextField(rateText, { rateText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) }, label = { Text("Скорость обучения") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     EnumDropdownV2("Алгоритм градиентного спуска", optimizer, Optimizer.entries) { optimizer = it }
                     Text("RNN: скрытое состояние переносит информацию через всю последовательность символов. Это не таблица переходов и не окно из двух символов.")
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
@@ -110,7 +112,8 @@ private fun ChatFirstApp(directory: String) {
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
                         val target = targetError.trim().replace(',', '.').toDoubleOrNull()
                         val neuronCount = hidden.toIntOrNull()
-                        if (modelName.isBlank() || target == null || !target.isFinite() || target !in 0.0..99.9 || neuronCount == null || neuronCount !in 8..128) {
+                        val learningRate = rateText.trim().replace(',', '.').toDoubleOrNull()
+                        if (modelName.isBlank() || target == null || !target.isFinite() || target !in 0.0..99.9 || neuronCount == null || neuronCount !in 8..128 || learningRate == null || !learningRate.isFinite() || learningRate !in 1e-6..1.0) {
                             error = "Укажи название, целевую ошибку от 0 до 99,9% и 8–128 нейронов."; return@Button
                         }
                         stopSignal.set(false)
@@ -122,7 +125,7 @@ private fun ChatFirstApp(directory: String) {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
                                     CharacterLanguageModel.train(
-                                        data, neuronCount!!, 0.01, optimizer, target!!,
+                                        data, neuronCount!!, learningRate!!, optimizer, target!!,
                                         onProgress = { e, l, errorRate ->
                                             scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                         },
