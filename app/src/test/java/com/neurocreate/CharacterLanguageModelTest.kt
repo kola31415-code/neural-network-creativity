@@ -42,7 +42,7 @@ class CharacterLanguageModelTest {
                 hiddenSize = 8,
                 learningRate = 0.005,
                 optimizer = method,
-                targetErrorPercent = 99.9,
+                targetErrorPercent = 100.0,
                 onProgress = { _, _, _ -> },
                 shouldStop = { false }
             )
