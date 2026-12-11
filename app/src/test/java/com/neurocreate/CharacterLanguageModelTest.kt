@@ -16,7 +16,7 @@ class CharacterLanguageModelTest {
                 hiddenSize = 8,
                 learningRate = 0.01,
                 optimizer = Optimizer.ADAM,
-                targetErrorPercent = 99.9,
+                targetErrorPercent = 100.0,
                 onProgress = { _, _, _ -> },
                 shouldStop = { false }
             )
