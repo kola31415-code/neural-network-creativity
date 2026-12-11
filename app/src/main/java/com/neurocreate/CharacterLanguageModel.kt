@@ -85,6 +85,7 @@ class CharacterLanguageModel private constructor(
         }
 
         fun load(file: File): CharacterLanguageModel {
+            require(file.isFile && file.length() in 32..(16L * 1024 * 1024)) { "Файл модели слишком большой или повреждён." }
             DataInputStream(file.inputStream().buffered()).use { input ->
                 require(input.readInt() == 0x4E435231) { "Файл модели повреждён или имеет неизвестный формат." }
                 val inputSize = input.readInt(); val outputSize = input.readInt()
@@ -92,17 +93,17 @@ class CharacterLanguageModel private constructor(
                 val layerCount = input.readInt().coerceIn(1, 8)
                 val layers = List(layerCount) { input.readInt().coerceIn(1, 256) }
                 val epochs = input.readInt().coerceIn(1, 100000)
-                val lr = input.readDouble()
+                val lr = input.readDouble().also { require(it.isFinite() && it in 1e-6..1.0) { "Некорректная скорость обучения." } }
                 val optimizer = Optimizer.entries[input.readInt().coerceIn(0, Optimizer.entries.lastIndex)]
                 val activation = Activation.entries[input.readInt().coerceIn(0, Activation.entries.lastIndex)]
                 val network = DenseNetwork(inputSize, outputSize, TrainingConfig(layers, epochs, lr, optimizer, activation))
-                val count = input.readInt().coerceIn(1, 8)
+                val count = input.readInt().also { require(it == layerCount) { "Повреждена структура параметров." } }
                 val params = List(count) {
-                    val size = input.readInt().coerceIn(1, 1_000_000)
+                    val size = input.readInt().also { require(it in 1..1_000_000) { "Некорректный размер слоя." } }
                     DoubleArray(size) { input.readDouble() }
                 }
                 network.importParameters(params)
-                val historyCount = input.readInt().coerceIn(0, 100_000)
+                val historyCount = input.readInt().also { require(it in 0..100_000) { "Повреждена история обучения." } }
                 val history = List(historyCount) { TrainingPoint(input.readInt(), input.readDouble()) }
                 return CharacterLanguageModel(network, history)
             }
@@ -120,9 +121,13 @@ class CharacterModelStore(private val directory: File) {
         File(directory, "$fileName.name").writeText(name)
         return StoredCharacterModel(name, fileName, CharacterTokens.alphabet.size, model)
     }
-    fun list(): List<StoredCharacterModel> = directory.listFiles { f -> f.name.endsWith(".ncr") }?.mapNotNull { file ->
-        val name = File(directory, "${file.name}.name").takeIf { it.exists() }?.readText()?.take(48) ?: file.nameWithoutExtension
-        StoredCharacterModel(name, file.name, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
+    fun list(): List<StoredCharacterModel> = directory.listFiles { f -> f.name.matches(Regex("model_[a-f0-9]{32}\\.ncr")) }?.mapNotNull { file ->
+        runCatching {
+            require(file.length() in 32..(16L * 1024 * 1024))
+            val nameFile = File(directory, "${file.name}.name")
+            val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
+            StoredCharacterModel(name, file.name, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
+        }.getOrNull()
     }?.sortedBy { it.name.lowercase() } ?: emptyList()
     fun load(fileName: String): StoredCharacterModel {
         require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr"))) { "Недопустимое имя файла модели." }
