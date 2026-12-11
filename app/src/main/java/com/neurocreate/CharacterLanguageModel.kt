@@ -120,6 +120,7 @@ class CharacterLanguageModel private constructor(
             wy.forEach { params += it }; params += by
             val m = params.map { DoubleArray(it.size) }
             val v = params.map { DoubleArray(it.size) }
+            val deltaAvg = params.map { DoubleArray(it.size) }
             var optimizerStep = 0
 
             fun update(grads: List<DoubleArray>) {
@@ -141,12 +142,32 @@ class CharacterLanguageModel private constructor(
                                 v[p][i] += g * g
                                 learningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
                             }
-                            else -> {
+                            Optimizer.ADADELTA -> {
+                                v[p][i] = 0.95 * v[p][i] + 0.05 * g * g
+                                val delta = kotlin.math.sqrt(deltaAvg[p][i] + 1e-6) /
+                                    kotlin.math.sqrt(v[p][i] + 1e-6) * g
+                                deltaAvg[p][i] = 0.95 * deltaAvg[p][i] + 0.05 * delta * delta
+                                delta
+                            }
+                            Optimizer.LION -> {
+                                val direction = kotlin.math.sign(0.9 * m[p][i] + 0.1 * g)
+                                m[p][i] = 0.99 * m[p][i] + 0.01 * g
+                                learningRate * direction
+                            }
+                            Optimizer.NADAM -> {
+                                m[p][i] = 0.9 * m[p][i] + 0.1 * g
+                                v[p][i] = 0.999 * v[p][i] + 0.001 * g * g
+                                val mh = (0.9 * m[p][i] + 0.1 * g) / (1.0 - 0.9.pow(optimizerStep))
+                                val vh = v[p][i] / (1.0 - 0.999.pow(optimizerStep))
+                                learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                            }
+                            Optimizer.ADAMW, Optimizer.ADAM -> {
                                 m[p][i] = 0.9 * m[p][i] + 0.1 * g
                                 v[p][i] = 0.999 * v[p][i] + 0.001 * g * g
                                 val mh = m[p][i] / (1.0 - 0.9.pow(optimizerStep))
                                 val vh = v[p][i] / (1.0 - 0.999.pow(optimizerStep))
-                                learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                                val adam = learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                                if (optimizer == Optimizer.ADAMW) adam + learningRate * 0.01 * params[p][i] else adam
                             }
                         }
                     }
@@ -238,7 +259,8 @@ class CharacterLanguageModel private constructor(
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
-                if (finalError <= targetErrorPercent) break
+                val stopThreshold = if (zeroTarget) 0.1 else targetErrorPercent
+                if (finalError <= stopThreshold) break
                 if (zeroTarget && blocks >= 6) break
             }
             return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
