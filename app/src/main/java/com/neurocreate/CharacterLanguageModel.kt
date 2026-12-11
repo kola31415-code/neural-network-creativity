@@ -120,6 +120,7 @@ class CharacterLanguageModel private constructor(
             validationData: List<Pair<String, String>> = emptyList()
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
+            require(validationData.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
             require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
             val sequences = data.map { (q, a) ->
@@ -272,7 +273,6 @@ class CharacterLanguageModel private constructor(
                                 hidden to DoubleArray(vocab) { exps[it] / sum }
                             }
                             states[t] = h; probs[t] = p
-                            val target = sequence[t]
                         }
 
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
@@ -313,11 +313,11 @@ class CharacterLanguageModel private constructor(
                         grads += DoubleArray(gby.size) { i -> gby[i] * scale }
                         update(grads)
                     }
-                    // Report and stop against held-out data, not examples used for gradient updates.
-                    val metrics = evaluate()
-                    finalLoss = metrics.first
-                    finalError = metrics.second
                 }
+                // Evaluate once per block, not once per epoch, to keep mobile training efficient.
+                val metrics = evaluate()
+                finalLoss = metrics.first
+                finalError = metrics.second
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
