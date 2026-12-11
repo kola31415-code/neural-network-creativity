@@ -189,8 +189,9 @@ class CharacterLanguageModel private constructor(
                     var lossSum = 0.0
                     var correct = 0
                     var count = 0
-                    sequences.shuffled(random).forEach { sequence ->
-                        if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                    for (sequence in sequences.shuffled(random)) {
+                        // Stop only between sequences so the current sequence's gradient update is not discarded.
+                        if (shouldStop()) break
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         for (t in 1 until sequence.size) {
@@ -254,6 +255,12 @@ class CharacterLanguageModel private constructor(
                         update(grads)
                     }
                     finalLoss = lossSum / count.coerceAtLeast(1)
+                    finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
+                    if (shouldStop()) {
+                        history += LanguageTrainingPoint(epoch, finalLoss, finalError)
+                        onProgress(epoch, finalLoss, finalError)
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
+                    }
                     finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
                 }
                 blocks++
