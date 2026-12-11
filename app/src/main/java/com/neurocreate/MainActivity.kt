@@ -307,9 +307,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 if (loadedNetwork == null ||
                                     loadedNetwork.inputSizeForStorage() != inputCount ||
                                     loadedNetwork.outputSizeForStorage() != outputCount ||
-                                    existingConfig?.hiddenLayers != validLayers
+                                    existingConfig?.hiddenLayers != validLayers ||
+                                    existingConfig.learningRate != learningRate ||
+                                    existingConfig.optimizer != optimizer ||
+                                    existingConfig.activation != activation
                                 ) {
-                                    errorMessage = "Для дообучения нужны данные с теми же входами и выходами, а также та же архитектура. Загрузи подходящий набор или верни исходные слои."
+                                    errorMessage = "Для дообучения нужны те же размеры входа/выхода, архитектура, скорость обучения, оптимизатор и активация. При загрузке модели эти параметры подставляются автоматически."
                                     return@Button
                                 }
                             }
@@ -421,12 +424,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     val saved = withContext(Dispatchers.IO) {
                                         denseStore.save(modelName, network, selectedModelFile)
                                     }
+                                    val wasUpdating = selectedModelFile != null
                                     selectedModelFile = saved.fileName
                                     savedModels = withContext(Dispatchers.IO) { denseStore.list() }
-                                    modelStatus = if (selectedModelFile == saved.fileName) {
-                                        "Модель сохранена: ${saved.name}"
+                                    modelStatus = if (wasUpdating) {
+                                        "Обновлена сохранённая модель: ${saved.name}"
                                     } else {
-                                        "Создана модель: ${saved.name}"
+                                        "Сохранена новая модель: ${saved.name}"
                                     }
                                 } catch (e: Exception) {
                                     modelStatus = e.message ?: "Не удалось сохранить модель"
