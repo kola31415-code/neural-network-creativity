@@ -65,24 +65,41 @@ class CharacterLanguageModel private constructor(
     }
 
     internal fun save(file: File) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        DataOutputStream(temp.outputStream().buffered()).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(hiddenSize)
-            out.writeInt(optimizer.ordinal)
-            out.writeDouble(learningRate)
-            fun writeMatrix(matrix: Array<DoubleArray>) {
-                out.writeInt(matrix.size)
-                out.writeInt(matrix.firstOrNull()?.size ?: 0)
-                matrix.forEach { row -> row.forEach(out::writeDouble) }
+        val parent = file.parentFile ?: error("Не удалось определить папку модели.")
+        if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
+        val temp = File(parent, file.name + ".tmp")
+        try {
+            DataOutputStream(temp.outputStream().buffered()).use { out ->
+                out.writeInt(MAGIC)
+                out.writeInt(hiddenSize)
+                out.writeInt(optimizer.ordinal)
+                out.writeDouble(learningRate)
+                fun writeMatrix(matrix: Array<DoubleArray>) {
+                    out.writeInt(matrix.size)
+                    out.writeInt(matrix.firstOrNull()?.size ?: 0)
+                    matrix.forEach { row -> row.forEach(out::writeDouble) }
+                }
+                writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+                writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
+                out.writeInt(history.size)
+                history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+                out.flush()
             }
-            writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
-            writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
-            out.writeInt(history.size)
-            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
-        if (file.exists() && !file.delete()) error("Не удалось обновить файл модели.")
-        if (!temp.renameTo(file)) error("Не удалось сохранить модель.")
     }
 
     companion object {
@@ -288,8 +305,12 @@ class CharacterLanguageModel private constructor(
                 val historyCount = input.readInt().also { require(it in 0..100_000) }
                 val history = List(historyCount) {
                     LanguageTrainingPoint(input.readInt(), input.readDouble(), input.readDouble())
-                        .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
+                        .also {
+                            require(it.epoch >= 0 && it.loss.isFinite() && it.loss >= 0.0)
+                            require(it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0)
+                        }
                 }
+                require(input.read() == -1) { "Файл модели содержит лишние или повреждённые данные." }
                 return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, wy, by, history)
             }
         }
@@ -302,18 +323,34 @@ class CharacterModelStore(private val directory: File) {
     init { if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.") }
 
     fun save(name: String, model: CharacterLanguageModel): StoredCharacterModel {
+        val safeName = name.trim().take(48)
+        require(safeName.isNotEmpty()) { "Название модели не может быть пустым." }
         val fileName = "model_" + java.util.UUID.randomUUID().toString().replace("-", "") + ".ncr"
         val file = File(directory, fileName)
         model.save(file)
         val meta = File(directory, "$fileName.name")
         val tempMeta = File(directory, "$fileName.name.tmp")
-        tempMeta.writeText(name.take(48))
-        if (meta.exists()) meta.delete()
-        if (!tempMeta.renameTo(meta)) {
+        try {
+            tempMeta.writeText(safeName, Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: Exception) {
             file.delete()
-            error("Не удалось сохранить название модели.")
+            throw IllegalStateException("Не удалось сохранить название модели.", e)
+        } finally {
+            if (tempMeta.exists()) tempMeta.delete()
         }
-        return StoredCharacterModel(name.take(48), fileName, CharacterTokens.alphabet.size, model)
+        return StoredCharacterModel(safeName, fileName, CharacterTokens.alphabet.size, model)
     }
 
     fun list(): List<StoredCharacterModel> = directory.listFiles { f ->
