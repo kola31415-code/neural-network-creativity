@@ -417,11 +417,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                             try {
                                                 val loaded = withContext(Dispatchers.IO) { denseStore.load(model.fileName) }
                                                 trainedNetwork = loaded.second
-                                                val testInputs = dataset.filter { it.first.size == loaded.first.inputSize }
-                                                    .take(12).map { it.first }
-                                                predictions = testInputs.map { loaded.second.predict(it) }
-                                                expectedValues = dataset.filter { it.first.size == loaded.first.inputSize }
-                                                    .take(12).map { it.second }
+                                                val compatibleExamples = dataset.filter {
+                                                    it.first.size == loaded.first.inputSize &&
+                                                        it.second.size == loaded.first.outputSize
+                                                }.take(12)
+                                                predictions = compatibleExamples.map { loaded.second.predict(it.first) }
+                                                expectedValues = compatibleExamples.map { it.second }
                                                 modelStatus = "Загружена модель «${loaded.first.name}». Весовые коэффициенты восстановлены."
                                             } catch (e: Exception) {
                                                 modelStatus = e.message ?: "Не удалось загрузить модель"
