@@ -53,13 +53,14 @@ class DenseNetwork(
         for (l in 0 until sizes.lastIndex) {
             val fanIn = sizes[l]
             val fanOut = sizes[l + 1]
-            // He initialization suits ReLU; Xavier keeps sigmoid/tanh from saturating.
-            val scale = when (config.activation) {
-                Activation.RELU -> kotlin.math.sqrt(2.0 / fanIn)
+            // Uniform[-limit, limit] has variance limit²/3, so use sqrt(3) times
+            // the standard deviation targets for He and Xavier initialization.
+            val limit = when (config.activation) {
+                Activation.RELU -> kotlin.math.sqrt(6.0 / fanIn)
                 Activation.SIGMOID, Activation.TANH, Activation.LINEAR ->
-                    kotlin.math.sqrt(2.0 / (fanIn + fanOut))
+                    kotlin.math.sqrt(6.0 / (fanIn + fanOut))
             }
-            weights += Array(fanOut) { DoubleArray(fanIn) { (random.nextDouble() * 2.0 - 1.0) * scale } }
+            weights += Array(fanOut) { DoubleArray(fanIn) { (random.nextDouble() * 2.0 - 1.0) * limit } }
             biases += DoubleArray(fanOut)
             mW += Array(fanOut) { DoubleArray(fanIn) }
             vW += Array(fanOut) { DoubleArray(fanIn) }
