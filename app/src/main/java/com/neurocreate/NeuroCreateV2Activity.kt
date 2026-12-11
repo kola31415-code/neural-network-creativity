@@ -47,7 +47,10 @@ private fun ChatFirstApp(directory: String) {
     var chart by remember { mutableStateOf(emptyList<TrainingPoint>()) }
     var status by remember { mutableStateOf("Добавь примеры запросов и ответов") }
     var error by remember { mutableStateOf<String?>(null) }
-    var models by remember { mutableStateOf(store.list()) }
+    var models by remember { mutableStateOf(emptyList<StoredCharacterModel>()) }
+    LaunchedEffect(Unit) {
+        models = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) }
+    }
     var active by remember { mutableStateOf<StoredCharacterModel?>(null) }
     var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
@@ -72,8 +75,8 @@ private fun ChatFirstApp(directory: String) {
                     Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть учится продолжать текст посимвольно.")
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(prompt, { prompt = it }, label = { Text("Запрос пользователя") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                    OutlinedTextField(answer, { answer = it }, label = { Text("Ожидаемый ответ нейросети") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(prompt, { prompt = it.take(2000) }, label = { Text("Запрос пользователя") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(answer, { answer = it.take(2000) }, label = { Text("Ожидаемый ответ нейросети") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(onClick = {
                         if (prompt.isBlank() || answer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
                         else { pairs = pairs + PairRow(System.currentTimeMillis(), prompt.trim(), answer.trim()); prompt = ""; answer = ""; error = null }
@@ -111,7 +114,7 @@ private fun ChatFirstApp(directory: String) {
                                     }
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
-                                active = saved; models = store.list(); chart = trained.history
+                                active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
                                 status = "Обучение завершено. Модель сохранена на устройстве."
                                 messages = listOf(ChatLine(false, "Я — ${saved.name}. Можешь начать диалог.")); tab = 1
                             } catch (e: Exception) { error = e.message ?: "Не удалось обучить модель"; status = "Ошибка обучения" }
@@ -140,7 +143,7 @@ private fun ChatFirstApp(directory: String) {
                     }
                     if (generating) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        OutlinedTextField(chatInput, { chatInput = it }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
+                        OutlinedTextField(chatInput, { chatInput = it.take(2000) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
                         Button(enabled = active != null && chatInput.isNotBlank() && !generating, onClick = {
                             val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
                             val model = active!!.model
@@ -178,7 +181,7 @@ private fun ChatFirstApp(directory: String) {
                             }
                         }
                     }
-                    Button(onClick = { models = store.list() }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
+                    Button(onClick = { scope.launch { models = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) } } }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
                 }
                 else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
