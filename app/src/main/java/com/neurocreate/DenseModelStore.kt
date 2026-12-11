@@ -4,6 +4,9 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.util.UUID
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 data class StoredDenseModel(
     val id: String,
@@ -26,14 +29,17 @@ class DenseModelStore(private val directory: File) {
         require(directory.isDirectory) { "Путь хранилища моделей недоступен." }
     }
 
-    fun save(name: String, network: DenseNetwork): StoredDenseModel {
+    fun save(name: String, network: DenseNetwork, replaceFileName: String? = null): StoredDenseModel {
         val safeName = name.trim().take(48)
         require(safeName.isNotBlank()) { "Укажи название модели." }
         val config = network.configForStorage()
-        val id = UUID.randomUUID().toString().replace("-", "")
-        val fileName = "dense_$id.ncd"
+        val fileName = replaceFileName ?: "dense_${UUID.randomUUID().toString().replace("-", "")}.ncd"
+        require(fileName.matches(FILE_PATTERN)) { "Недопустимое имя файла модели." }
+        val id = fileName.removePrefix("dense_").removeSuffix(".ncd")
         val target = File(directory, fileName)
-        val temp = File(directory, "$fileName.tmp")
+        require(!target.exists() || replaceFileName != null) { "Файл модели уже существует." }
+        require(!target.exists() || target.canonicalFile.parentFile == directory.canonicalFile)
+        val temp = File(directory, "$fileName.${UUID.randomUUID()}.tmp")
         try {
             DataOutputStream(temp.outputStream().buffered()).use { out ->
                 out.writeInt(MAGIC)
@@ -55,10 +61,17 @@ class DenseModelStore(private val directory: File) {
                 }
             }
             require(temp.length() in 32..MAX_FILE_SIZE) { "Файл модели имеет недопустимый размер." }
-            if (!temp.renameTo(target)) error("Не удалось завершить сохранение модели.")
+            try {
+                Files.move(
+                    temp.toPath(), target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         } catch (e: Exception) {
             temp.delete()
-            target.delete()
             throw e
         }
         return StoredDenseModel(
