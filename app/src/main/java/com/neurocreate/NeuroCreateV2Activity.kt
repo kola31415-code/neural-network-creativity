@@ -79,6 +79,7 @@ private fun ChatFirstApp(directory: String) {
                     OutlinedTextField(answer, { answer = it.take(2000) }, label = { Text("Ожидаемый ответ нейросети") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(onClick = {
                         if (prompt.isBlank() || answer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
+                        else if (pairs.size >= 300 || pairs.sumOf { it.prompt.length + it.answer.length } + prompt.length + answer.length > 20000) error = "Лимит: 300 пар и 20 000 символов. Удали часть примеров."
                         else { pairs = pairs + PairRow(System.currentTimeMillis(), prompt.trim(), answer.trim()); prompt = ""; answer = ""; error = null }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Добавить пару в обучающие данные") }
                     Text("Примеров: ${pairs.size}", style = MaterialTheme.typography.titleMedium)
