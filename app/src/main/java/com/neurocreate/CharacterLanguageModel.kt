@@ -3,109 +3,270 @@ package com.neurocreate
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import kotlin.math.max
-
-private const val CHAR_CONTEXT = 2
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.tanh
+import kotlin.random.Random
 
 object CharacterTokens {
     val alphabet: List<Char> = (" абвгдеёжзийклмнопрстуфхцчшщъыьэюя" +
         "abcdefghijklmnopqrstuvwxyz" + "0123456789" +
-        ".,!?;:-_()[]{}<>/\\@#$%&*+=\"'\n\t").toList().distinct()
+        ".,!?;:-_()[]{}<>/\\\\@#$%&*+=\\\"'\\n\\t").toList().distinct()
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
-    fun encode(text: String): List<Int> = text.lowercase().map(::id)
-    fun vector(context: List<Int>): DoubleArray {
-        val result = DoubleArray(CHAR_CONTEXT * alphabet.size)
-        val padded = (List(CHAR_CONTEXT) { indices[' ']!! } + context).takeLast(CHAR_CONTEXT)
-        padded.forEachIndexed { i, token -> result[i * alphabet.size + token] = 1.0 }
-        return result
-    }
+    fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
 }
 
+data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
+
 class CharacterLanguageModel private constructor(
-    private val network: DenseNetwork,
-    val history: List<TrainingPoint>
+    private val hiddenSize: Int,
+    private val optimizer: Optimizer,
+    private val learningRate: Double,
+    private val wx: Array<DoubleArray>,
+    private val wh: Array<DoubleArray>,
+    private val bh: DoubleArray,
+    private val wy: Array<DoubleArray>,
+    private val by: DoubleArray,
+    val history: List<LanguageTrainingPoint>
 ) {
-    fun generate(prompt: String, maxChars: Int): String {
-        val prefix = "вопрос: ${prompt.lowercase()}\nответ:"
-        val tokens = CharacterTokens.encode(prefix).toMutableList()
-        val out = StringBuilder()
-        repeat(maxChars.coerceIn(1, 240)) {
-            val scores = network.predict(CharacterTokens.vector(tokens.takeLast(CHAR_CONTEXT)))
-            val next = scores.indices.maxByOrNull { scores[it] } ?: return@repeat
-            val ch = CharacterTokens.alphabet[next]
-            if (ch == '\n' && out.isNotEmpty()) return out.toString().trim()
-            out.append(ch)
-            tokens += next
-            if (out.length >= 24 && out.endsWith("  ")) return out.toString().trim()
+    private val vocab = CharacterTokens.alphabet.size
+
+    private fun step(token: Int, previous: DoubleArray): Pair<DoubleArray, DoubleArray> {
+        val h = DoubleArray(hiddenSize) { j ->
+            tanh(bh[j] + wx[j][token] + (0 until hiddenSize).sumOf { k -> wh[j][k] * previous[k] })
         }
-        return out.toString().trim()
+        val logits = DoubleArray(vocab) { j ->
+            by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * h[k] }
+        }
+        val maxLogit = logits.maxOrNull() ?: 0.0
+        val probs = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
+        val total = probs.sum().coerceAtLeast(1e-300)
+        return h to DoubleArray(vocab) { probs[it] / total }
+    }
+
+    fun generate(prompt: String, maxChars: Int): String {
+        val prefix = CharacterTokens.encode("вопрос: $prompt\nответ:")
+        var state = DoubleArray(hiddenSize)
+        prefix.forEach { state = step(it, state).first }
+        val result = StringBuilder()
+        repeat(maxChars.coerceIn(1, 500)) {
+            val probabilities = step(CharacterTokens.id(' '), state)
+            val next = probabilities.second.indices.maxByOrNull { probabilities.second[it] } ?: return@repeat
+            val ch = CharacterTokens.alphabet[next]
+            if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
+            result.append(ch)
+            state = probabilities.first
+            state = step(next, state).first
+        }
+        return result.toString().trim()
     }
 
     internal fun save(file: File) {
-        DataOutputStream(file.outputStream().buffered()).use { out ->
-            out.writeInt(0x4E435231)
-            out.writeInt(network.inputSizeForStorage())
-            out.writeInt(network.outputSizeForStorage())
-            val cfg = network.configForStorage()
-            out.writeInt(cfg.hiddenLayers.size); cfg.hiddenLayers.forEach(out::writeInt)
-            out.writeInt(cfg.epochs); out.writeDouble(cfg.learningRate)
-            out.writeInt(cfg.optimizer.ordinal); out.writeInt(cfg.activation.ordinal)
-            val params = network.exportParameters()
-            out.writeInt(params.size)
-            params.forEach { layer -> out.writeInt(layer.size); layer.forEach(out::writeDouble) }
+        val temp = File(file.parentFile, file.name + ".tmp")
+        DataOutputStream(temp.outputStream().buffered()).use { out ->
+            out.writeInt(MAGIC)
+            out.writeInt(hiddenSize)
+            out.writeInt(optimizer.ordinal)
+            out.writeDouble(learningRate)
+            fun writeMatrix(matrix: Array<DoubleArray>) {
+                out.writeInt(matrix.size)
+                out.writeInt(matrix.firstOrNull()?.size ?: 0)
+                matrix.forEach { row -> row.forEach(out::writeDouble) }
+            }
+            writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+            writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
             out.writeInt(history.size)
-            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss) }
+            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
         }
+        if (file.exists() && !file.delete()) error("Не удалось обновить файл модели.")
+        if (!temp.renameTo(file)) error("Не удалось сохранить модель.")
     }
 
     companion object {
-        fun train(data: List<Pair<String, String>>, epochs: Int, neurons: Int, progress: (Int, Double) -> Unit): CharacterLanguageModel {
-            val samples = ArrayList<Pair<DoubleArray, DoubleArray>>()
-            data.forEach { (question, response) ->
-                val sequence = CharacterTokens.encode("вопрос: ${question.lowercase()}\nответ:")
-                val answer = CharacterTokens.encode(response + "\n")
-                val all = sequence + answer
-                for (i in sequence.size until all.size) {
-                    if (samples.size >= 4000) break
-                    val context = all.subList(max(0, i - CHAR_CONTEXT), i)
-                    val target = DoubleArray(CharacterTokens.alphabet.size)
-                    target[all[i]] = 1.0
-                    samples += CharacterTokens.vector(context) to target
+        private const val MAGIC = 0x4E435232
+        private const val MAX_FILE_SIZE = 16L * 1024 * 1024
+
+        fun train(
+            data: List<Pair<String, String>>,
+            hiddenSize: Int,
+            learningRate: Double,
+            optimizer: Optimizer,
+            targetErrorPercent: Double,
+            onProgress: (Int, Double, Double) -> Unit,
+            shouldStop: () -> Boolean
+        ): CharacterLanguageModel {
+            require(data.isNotEmpty() && data.size <= 300)
+            require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
+            require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..99.9)
+            val sequences = data.map { (q, a) ->
+                val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
+                ids.take(512).toIntArray()
+            }.filter { it.size >= 3 }
+            require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
+            require(sequences.sumOf { it.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
+
+            val vocab = CharacterTokens.alphabet.size
+            val random = Random.Default
+            val wx = Array(hiddenSize) { DoubleArray(vocab) { random.nextDouble(-0.08, 0.08) } }
+            val wh = Array(hiddenSize) { DoubleArray(hiddenSize) { random.nextDouble(-0.04, 0.04) } }
+            val bh = DoubleArray(hiddenSize)
+            val wy = Array(vocab) { DoubleArray(hiddenSize) { random.nextDouble(-0.08, 0.08) } }
+            val by = DoubleArray(vocab)
+            val params = mutableListOf<DoubleArray>()
+            wx.forEach { params += it }; wh.forEach { params += it }; params += bh
+            wy.forEach { params += it }; params += by
+            val m = params.map { DoubleArray(it.size) }
+            val v = params.map { DoubleArray(it.size) }
+            var optimizerStep = 0
+
+            fun update(grads: List<DoubleArray>) {
+                optimizerStep++
+                params.indices.forEach { p ->
+                    for (i in params[p].indices) {
+                        val g = grads[p][i].coerceIn(-5.0, 5.0)
+                        params[p][i] -= when (optimizer) {
+                            Optimizer.SGD -> learningRate * g
+                            Optimizer.MOMENTUM -> {
+                                m[p][i] = 0.9 * m[p][i] + g
+                                learningRate * m[p][i]
+                            }
+                            Optimizer.RMSPROP -> {
+                                v[p][i] = 0.99 * v[p][i] + 0.01 * g * g
+                                learningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
+                            }
+                            Optimizer.ADAGRAD -> {
+                                v[p][i] += g * g
+                                learningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
+                            }
+                            else -> {
+                                m[p][i] = 0.9 * m[p][i] + 0.1 * g
+                                v[p][i] = 0.999 * v[p][i] + 0.001 * g * g
+                                val mh = m[p][i] / (1.0 - 0.9.pow(optimizerStep))
+                                val vh = v[p][i] / (1.0 - 0.999.pow(optimizerStep))
+                                learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                            }
+                        }
+                    }
                 }
             }
-            require(samples.size >= 2) { "Добавь хотя бы два символа ожидаемого ответа." }
-            require(samples.size.toLong() * (CHAR_CONTEXT * CharacterTokens.alphabet.size + neurons * 2L + CharacterTokens.alphabet.size) * epochs <= 250_000_000L) {
-                "Слишком много символов и эпох для одного запуска. Сократи выборку или число эпох."
+
+            val history = mutableListOf<LanguageTrainingPoint>()
+            val zeroTarget = targetErrorPercent == 0.0
+            val blockSize = if (zeroTarget) 10_000 else 100
+            val maxBlocks = if (zeroTarget) 6 else Int.MAX_VALUE
+            var epoch = 0
+            var finalLoss = Double.POSITIVE_INFINITY
+            var finalError = 100.0
+            var blocks = 0
+            while (blocks < maxBlocks) {
+                repeat(blockSize) {
+                    if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                    epoch++
+                    var lossSum = 0.0
+                    var correct = 0
+                    var count = 0
+                    sequences.shuffled(random).forEach { sequence ->
+                        if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                        val states = Array(sequence.size) { DoubleArray(hiddenSize) }
+                        val probs = Array(sequence.size) { DoubleArray(vocab) }
+                        for (t in 1 until sequence.size) {
+                            val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
+                            val (h, p) = run {
+                                val hidden = DoubleArray(hiddenSize) { j ->
+                                    tanh(bh[j] + wx[j][sequence[t - 1]] +
+                                        (0 until hiddenSize).sumOf { k -> wh[j][k] * prev[k] })
+                                }
+                                val logits = DoubleArray(vocab) { j ->
+                                    by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
+                                }
+                                val mx = logits.maxOrNull() ?: 0.0
+                                val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
+                                val sum = exps.sum().coerceAtLeast(1e-300)
+                                hidden to DoubleArray(vocab) { exps[it] / sum }
+                            }
+                            states[t] = h; probs[t] = p
+                            val target = sequence[t]
+                            lossSum -= ln(p[target].coerceAtLeast(1e-12))
+                            if (p.indices.maxByOrNull { p[it] } == target) correct++
+                            count++
+                        }
+
+                        val gwx = Array(hiddenSize) { DoubleArray(vocab) }
+                        val gwh = Array(hiddenSize) { DoubleArray(hiddenSize) }
+                        val gbh = DoubleArray(hiddenSize)
+                        val gwy = Array(vocab) { DoubleArray(hiddenSize) }
+                        val gby = DoubleArray(vocab)
+                        var future = DoubleArray(hiddenSize)
+                        for (t in sequence.lastIndex downTo 1) {
+                            val target = sequence[t]
+                            val dlogits = DoubleArray(vocab) { j -> probs[t][j] - if (j == target) 1.0 else 0.0 }
+                            for (j in 0 until vocab) {
+                                gby[j] += dlogits[j]
+                                for (k in 0 until hiddenSize) gwy[j][k] += dlogits[j] * states[t][k]
+                            }
+                            val dh = DoubleArray(hiddenSize) { k ->
+                                future[k] + (0 until vocab).sumOf { j -> wy[j][k] * dlogits[j] }
+                            }
+                            val dz = DoubleArray(hiddenSize) { k -> dh[k] * (1.0 - states[t][k] * states[t][k]) }
+                            for (j in 0 until hiddenSize) {
+                                gbh[j] += dz[j]
+                                gwx[j][sequence[t - 1]] += dz[j]
+                                for (k in 0 until hiddenSize) {
+                                    val prev = if (t == 1) 0.0 else states[t - 1][k]
+                                    gwh[j][k] += dz[j] * prev
+                                }
+                            }
+                            future = DoubleArray(hiddenSize) { k ->
+                                (0 until hiddenSize).sumOf { j -> wh[j][k] * dz[j] }
+                            }
+                        }
+                        val scale = 1.0 / (sequence.size - 1)
+                        val grads = mutableListOf<DoubleArray>()
+                        gwx.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
+                        gwh.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
+                        grads += DoubleArray(gbh.size) { i -> gbh[i] * scale }
+                        gwy.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
+                        grads += DoubleArray(gby.size) { i -> gby[i] * scale }
+                        update(grads)
+                    }
+                    finalLoss = lossSum / count.coerceAtLeast(1)
+                    finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
+                }
+                blocks++
+                history += LanguageTrainingPoint(epoch, finalLoss, finalError)
+                onProgress(epoch, finalLoss, finalError)
+                if (finalError <= targetErrorPercent) break
+                if (zeroTarget && blocks >= 6) break
             }
-            val config = TrainingConfig(listOf(neurons), epochs, 0.025, Optimizer.ADAM, Activation.TANH)
-            val network = DenseNetwork(CHAR_CONTEXT * CharacterTokens.alphabet.size, CharacterTokens.alphabet.size, config)
-            val result = network.train(samples.map { it.first }, samples.map { it.second }, epochs, progress)
-            return CharacterLanguageModel(network, result.history)
+            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
         }
 
         fun load(file: File): CharacterLanguageModel {
-            require(file.isFile && file.length() in 32..(16L * 1024 * 1024)) { "Файл модели слишком большой или повреждён." }
+            require(file.isFile && file.length() in 64..MAX_FILE_SIZE) { "Файл модели отсутствует, слишком большой или повреждён." }
             DataInputStream(file.inputStream().buffered()).use { input ->
-                require(input.readInt() == 0x4E435231) { "Файл модели повреждён или имеет неизвестный формат." }
-                val inputSize = input.readInt(); val outputSize = input.readInt()
-                require(inputSize == CHAR_CONTEXT * CharacterTokens.alphabet.size && outputSize == CharacterTokens.alphabet.size)
-                val layerCount = input.readInt().coerceIn(1, 8)
-                val layers = List(layerCount) { input.readInt().coerceIn(1, 256) }
-                val epochs = input.readInt().coerceIn(1, 100000)
-                val lr = input.readDouble().also { require(it.isFinite() && it in 1e-6..1.0) { "Некорректная скорость обучения." } }
-                val optimizer = Optimizer.entries[input.readInt().coerceIn(0, Optimizer.entries.lastIndex)]
-                val activation = Activation.entries[input.readInt().coerceIn(0, Activation.entries.lastIndex)]
-                val network = DenseNetwork(inputSize, outputSize, TrainingConfig(layers, epochs, lr, optimizer, activation))
-                val count = input.readInt().also { require(it == layerCount) { "Повреждена структура параметров." } }
-                val params = List(count) {
-                    val size = input.readInt().also { require(it in 1..1_000_000) { "Некорректный размер слоя." } }
-                    DoubleArray(size) { input.readDouble() }
+                require(input.readInt() == MAGIC) { "Неизвестный формат модели." }
+                val hidden = input.readInt().also { require(it in 8..128) }
+                val optimizer = Optimizer.entries[input.readInt().also { require(it in Optimizer.entries.indices) }]
+                val rate = input.readDouble().also { require(it.isFinite() && it in 1e-6..1.0) }
+                fun readMatrix(rows: Int, cols: Int): Array<DoubleArray> {
+                    require(input.readInt() == rows && input.readInt() == cols)
+                    return Array(rows) { DoubleArray(cols) { input.readDouble().also { value -> require(value.isFinite()) } } }
                 }
-                network.importParameters(params)
-                val historyCount = input.readInt().also { require(it in 0..100_000) { "Повреждена история обучения." } }
-                val history = List(historyCount) { TrainingPoint(input.readInt(), input.readDouble()) }
-                return CharacterLanguageModel(network, history)
+                val vocab = CharacterTokens.alphabet.size
+                val wx = readMatrix(hidden, vocab)
+                val wh = readMatrix(hidden, hidden)
+                require(input.readInt() == hidden)
+                val bh = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite()) } }
+                val wy = readMatrix(vocab, hidden)
+                require(input.readInt() == vocab)
+                val by = DoubleArray(vocab) { input.readDouble().also { require(it.isFinite()) } }
+                val historyCount = input.readInt().also { require(it in 0..100_000) }
+                val history = List(historyCount) {
+                    LanguageTrainingPoint(input.readInt(), input.readDouble(), input.readDouble())
+                        .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
+                }
+                return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, wy, by, history)
             }
         }
     }
@@ -114,28 +275,42 @@ class CharacterLanguageModel private constructor(
 data class StoredCharacterModel(val name: String, val fileName: String, val tokenCount: Int, internal val model: CharacterLanguageModel)
 
 class CharacterModelStore(private val directory: File) {
-    init { directory.mkdirs() }
+    init { if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.") }
+
     fun save(name: String, model: CharacterLanguageModel): StoredCharacterModel {
         val fileName = "model_" + java.util.UUID.randomUUID().toString().replace("-", "") + ".ncr"
-        model.save(File(directory, fileName))
-        File(directory, "$fileName.name").writeText(name)
-        return StoredCharacterModel(name, fileName, CharacterTokens.alphabet.size, model)
+        val file = File(directory, fileName)
+        model.save(file)
+        val meta = File(directory, "$fileName.name")
+        val tempMeta = File(directory, "$fileName.name.tmp")
+        tempMeta.writeText(name.take(48))
+        if (meta.exists()) meta.delete()
+        if (!tempMeta.renameTo(meta)) {
+            file.delete()
+            error("Не удалось сохранить название модели.")
+        }
+        return StoredCharacterModel(name.take(48), fileName, CharacterTokens.alphabet.size, model)
     }
-    fun list(): List<StoredCharacterModel> = directory.listFiles { f -> f.name.matches(Regex("model_[a-f0-9]{32}\\.ncr")) }?.mapNotNull { file ->
+
+    fun list(): List<StoredCharacterModel> = directory.listFiles { f ->
+        f.name.matches(Regex("model_[a-f0-9]{32}\\.ncr"))
+    }?.mapNotNull { file ->
         runCatching {
-            require(file.length() in 32..(16L * 1024 * 1024))
             val nameFile = File(directory, "${file.name}.name")
             val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
             StoredCharacterModel(name, file.name, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
         }.getOrNull()
     }?.sortedBy { it.name.lowercase() } ?: emptyList()
+
     fun load(fileName: String): StoredCharacterModel {
         require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr"))) { "Недопустимое имя файла модели." }
         val file = File(directory, fileName)
         require(file.isFile && file.canonicalFile.parentFile == directory.canonicalFile) { "Модель не найдена." }
-        val name = File(directory, "$fileName.name").takeIf { it.exists() }?.readText()?.take(48) ?: file.nameWithoutExtension
+        val nameFile = File(directory, "$fileName.name")
+        val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
         return StoredCharacterModel(name, fileName, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
     }
+
     fun delete(fileName: String) {
         require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr")))
         File(directory, fileName).delete()
