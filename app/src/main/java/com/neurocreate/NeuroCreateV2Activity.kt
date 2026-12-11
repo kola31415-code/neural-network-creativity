@@ -49,7 +49,7 @@ private fun ChatFirstApp(directory: String) {
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
-    var chart by remember { mutableStateOf(emptyList<TrainingPoint>()) }
+    var chart by remember { mutableStateOf(emptyList<LanguageTrainingPoint>()) }
     var status by remember { mutableStateOf("Добавь примеры запросов и ответов") }
     var error by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf(emptyList<StoredCharacterModel>()) }
@@ -121,9 +121,13 @@ private fun ChatFirstApp(directory: String) {
                         scope.launch {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
-                                    CharacterLanguageModel.train(data, neuronCount!!, 0.01, optimizer, target!!) { e, l, errorRate ->
-                                        scope.launch { progress = e; loss = l; errorPercent = errorRate }
-                                    } { stopSignal.get() }
+                                    CharacterLanguageModel.train(
+                                        data, neuronCount!!, 0.01, optimizer, target!!,
+                                        onProgress = { e, l, errorRate ->
+                                            scope.launch { progress = e; loss = l; errorPercent = errorRate }
+                                        },
+                                        shouldStop = { stopSignal.get() }
+                                    )
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
                                 active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
@@ -238,7 +242,7 @@ private fun TokenDistribution(rows: List<PairRow>) {
 }
 
 @Composable
-private fun LossChartV2(points: List<TrainingPoint>) {
+private fun LossChartV2(points: List<LanguageTrainingPoint>) {
     Canvas(Modifier.fillMaxWidth().height(190.dp)) {
         if (points.size < 2) return@Canvas
         val maxY = points.maxOf { it.loss }.coerceAtLeast(1e-8)
