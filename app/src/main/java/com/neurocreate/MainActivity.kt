@@ -60,6 +60,15 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val denseStore = remember { DenseModelStore(java.io.File(context.filesDir, "dense_models")) }
+    var savedModels by remember { mutableStateOf(emptyList<StoredDenseModel>()) }
+    var modelName by remember { mutableStateOf("Моя первая MLP") }
+    var modelStatus by remember { mutableStateOf("") }
+    var trainedNetwork by remember { mutableStateOf<DenseNetwork?>(null) }
+    LaunchedEffect(Unit) {
+        savedModels = withContext(Dispatchers.IO) { runCatching { denseStore.list() }.getOrDefault(emptyList()) }
+    }
     var page by remember { mutableIntStateOf(0) }
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
@@ -292,13 +301,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             status = "Идёт обучение на устройстве…"
                             scope.launch {
                                 try {
-                                    val result = withContext(Dispatchers.Default) {
+                                    val trained = withContext(Dispatchers.Default) {
                                         val network = DenseNetwork(
                                             dataSnapshot.first().first.size,
                                             dataSnapshot.first().second.size,
                                             config
                                         )
-                                        network.train(
+                                        val trainingResult = network.train(
                                             dataSnapshot.map { it.first },
                                             dataSnapshot.map { it.second },
                                             epochCount,
@@ -311,7 +320,10 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                             validationSnapshot.map { it.first },
                                             validationSnapshot.map { it.second }
                                         )
+                                        network to trainingResult
                                     }
+                                    trainedNetwork = trained.first
+                                    val result = trained.second
                                     resultScale = activeScale
                                     resultIsCalculator = calculatorMode
                                     history = result.history
@@ -364,6 +376,67 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 if (expected != null) "${index + 1}. Правильный ответ: ${"%.3f".format(expected)} · сеть: ${"%.3f".format(predicted)}"
                                 else "${index + 1}. Выход сети: ${"%.4f".format(predicted)}"
                             )
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Сохранение MLP", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = modelName,
+                        onValueChange = { modelName = it.take(48) },
+                        label = { Text("Название модели") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = trainedNetwork != null,
+                        onClick = {
+                            val network = trainedNetwork ?: return@Button
+                            scope.launch {
+                                try {
+                                    val saved = withContext(Dispatchers.IO) { denseStore.save(modelName, network) }
+                                    savedModels = withContext(Dispatchers.IO) { denseStore.list() }
+                                    modelStatus = "Сохранено: ${saved.name}"
+                                } catch (e: Exception) {
+                                    modelStatus = e.message ?: "Не удалось сохранить модель"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Сохранить обученную сеть") }
+                    if (modelStatus.isNotBlank()) Text(modelStatus, color = Color(0xFF54D6C7))
+                    Text("Модели на устройстве: ${savedModels.size}", style = MaterialTheme.typography.titleMedium)
+                    if (savedModels.isEmpty()) Text("Сохранённых MLP пока нет.")
+                    savedModels.forEach { model ->
+                        ElevatedCard {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(model.name, style = MaterialTheme.typography.titleSmall)
+                                Text("${model.inputSize} → ${model.hiddenLayers.joinToString(" → ")} → ${model.outputSize}", style = MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                val loaded = withContext(Dispatchers.IO) { denseStore.load(model.fileName) }
+                                                trainedNetwork = loaded.second
+                                                val testInputs = dataset.filter { it.first.size == loaded.first.inputSize }
+                                                    .take(12).map { it.first }
+                                                predictions = testInputs.map { loaded.second.predict(it) }
+                                                expectedValues = dataset.filter { it.first.size == loaded.first.inputSize }
+                                                    .take(12).map { it.second }
+                                                modelStatus = "Загружена модель «${loaded.first.name}». Весовые коэффициенты восстановлены."
+                                            } catch (e: Exception) {
+                                                modelStatus = e.message ?: "Не удалось загрузить модель"
+                                            }
+                                        }
+                                    }) { Text("Загрузить") }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { denseStore.delete(model.fileName) }
+                                            savedModels = withContext(Dispatchers.IO) { denseStore.list() }
+                                            modelStatus = "Модель удалена."
+                                        }
+                                    }) { Text("Удалить") }
+                                }
+                            }
                         }
                     }
                 }
