@@ -189,6 +189,7 @@ private fun ChatFirstApp(directory: String) {
                             val model = active!!.model
                             if (model == null) {
                                 messages = messages + ChatLine(false, "Модель не загружена. Открой её заново в разделе «Модели».")
+                                generating = false
                                 return@Button
                             }
                             scope.launch {
@@ -207,7 +208,10 @@ private fun ChatFirstApp(directory: String) {
                     }
                     Text("Рекуррентная символьная сеть обучается переносить скрытое состояние по последовательности. Качество зависит от объёма и разнообразия примеров.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 }
-                2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                2 -> Column(
+                    Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
                     Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
                     if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
