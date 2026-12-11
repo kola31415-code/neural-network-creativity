@@ -28,7 +28,7 @@ class CharacterLanguageModelTest {
             assertEquals("Тестовая сеть", listed.first().name)
             assertNull("Model weights must be loaded only on demand", listed.first().model)
             val loaded = store.load(saved.fileName)
-            assertFalse(loaded.model.generate("привет", 12).contains("\u0000"))
+            assertFalse(requireNotNull(loaded.model).generate("привет", 12).contains("\u0000"))
             store.delete(saved.fileName)
             assertTrue(store.list().isEmpty())
         } finally {
