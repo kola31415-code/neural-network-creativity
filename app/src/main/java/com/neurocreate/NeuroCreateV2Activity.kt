@@ -159,7 +159,7 @@ private fun ChatFirstApp(directory: String) {
                             else "Обучение продолжается до достижения целевой проверочной ошибки или ручной остановки."
                         )
                         Text(
-                            if (validationData.isEmpty()) "Мало примеров: оценка временно проводится на обучающих данных."
+                            if (pairs.size < 5) "Мало примеров: оценка временно проводится на обучающих данных."
                             else "Качество оценивается на отдельной проверочной выборке, не используемой для обновления весов.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.LightGray
