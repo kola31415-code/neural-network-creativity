@@ -133,12 +133,24 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     Text("Архитектура: многослойный перцептрон (MLP)")
                     OutlinedTextField(
                         value = architecture,
-                        onValueChange = { architecture = it },
-                        label = { Text("Скрытые слои: нейроны через запятую") },
-                        supportingText = { Text("Например: 16, 8, 4 — три скрытых слоя") },
+                        onValueChange = { architecture = it.filter { ch -> ch.isDigit() || ch == ',' || ch.isWhitespace() }.take(40) },
+                        label = { Text("Слои сети") },
+                        supportingText = { Text("Каждое число — отдельный скрытый слой; пример: 16, 8, 4") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            enabled = architecture.split(',').size < 8,
+                            onClick = { architecture = architecture.trim().trimEnd(',') + ", 8" },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("＋ Добавить слой") }
+                        OutlinedButton(
+                            enabled = architecture.split(',').size > 1,
+                            onClick = { architecture = architecture.split(',').dropLast(1).joinToString(",").trim() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("− Удалить слой") }
+                    }
                     OutlinedTextField(
                         value = epochsText,
                         onValueChange = { epochsText = it.filter(Char::isDigit).take(6) },
