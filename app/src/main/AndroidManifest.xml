@@ -6,6 +6,7 @@
         android:label="Нейро Криэйт"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="false" />
         <activity android:name=".NeuroCreateV2Activity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
