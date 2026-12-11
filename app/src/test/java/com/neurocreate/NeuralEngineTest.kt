@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class NeuralEngineTest {
     @Test
@@ -45,6 +46,27 @@ class NeuralEngineTest {
             assertTrue(result.predictions.all { row -> row.all(Double::isFinite) })
         }
     } 
+    @Test
+    fun denseTrainingCanBeStoppedBetweenEpochs() {
+        val network = DenseNetwork(
+            inputSize = 2,
+            outputSize = 1,
+            config = TrainingConfig(hiddenLayers = listOf(4), learningRate = 0.01)
+        )
+        val checks = AtomicInteger()
+        val samples = ExampleData.xor()
+        val result = network.train(
+            inputs = samples.map { it.first },
+            targets = samples.map { it.second },
+            epochs = 20,
+            onProgress = { _, _ -> },
+            shouldStop = { checks.incrementAndGet() > 3 }
+        )
+        assertTrue(result.history.isNotEmpty())
+        assertTrue(result.history.last().epoch < 20)
+        assertTrue(result.predictions.all { it.all(Double::isFinite) })
+    }
+
     @Test
     fun rejectsTrainingThatExceedsDeviceWorkBudget() {
         val network = DenseNetwork(

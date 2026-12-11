@@ -15,7 +15,7 @@ object CharacterTokens {
         ".,!?;:-_()[]{}<>/\\@#$%&*+=\"'\n\t").toList().distinct()
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
-    fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
+    fun encode(text: String): IntArray = IntArray(text.length) { index -> id(text[index].lowercaseChar()) }
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
@@ -41,9 +41,12 @@ class CharacterLanguageModel private constructor(
             by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * h[k] }
         }
         val maxLogit = logits.maxOrNull() ?: 0.0
-        val probs = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
-        val total = probs.sum().coerceAtLeast(1e-300)
-        return h to DoubleArray(vocab) { probs[it] / total }
+        val probabilities = DoubleArray(vocab) { index ->
+            exp((logits[index] - maxLogit).coerceIn(-60.0, 0.0))
+        }
+        val total = probabilities.sum().coerceAtLeast(1e-300)
+        for (index in probabilities.indices) probabilities[index] /= total
+        return h to probabilities
     }
 
     fun generate(prompt: String, maxChars: Int): String {
@@ -65,24 +68,41 @@ class CharacterLanguageModel private constructor(
     }
 
     internal fun save(file: File) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        DataOutputStream(temp.outputStream().buffered()).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(hiddenSize)
-            out.writeInt(optimizer.ordinal)
-            out.writeDouble(learningRate)
-            fun writeMatrix(matrix: Array<DoubleArray>) {
-                out.writeInt(matrix.size)
-                out.writeInt(matrix.firstOrNull()?.size ?: 0)
-                matrix.forEach { row -> row.forEach(out::writeDouble) }
+        val parent = file.parentFile ?: error("Не удалось определить папку модели.")
+        if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
+        val temp = File(parent, file.name + ".tmp")
+        try {
+            DataOutputStream(temp.outputStream().buffered()).use { out ->
+                out.writeInt(MAGIC)
+                out.writeInt(hiddenSize)
+                out.writeInt(optimizer.ordinal)
+                out.writeDouble(learningRate)
+                fun writeMatrix(matrix: Array<DoubleArray>) {
+                    out.writeInt(matrix.size)
+                    out.writeInt(matrix.firstOrNull()?.size ?: 0)
+                    matrix.forEach { row -> row.forEach(out::writeDouble) }
+                }
+                writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+                writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
+                out.writeInt(history.size)
+                history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+                out.flush()
             }
-            writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
-            writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
-            out.writeInt(history.size)
-            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
-        if (file.exists() && !file.delete()) error("Не удалось обновить файл модели.")
-        if (!temp.renameTo(file)) error("Не удалось сохранить модель.")
     }
 
     companion object {
@@ -96,9 +116,11 @@ class CharacterLanguageModel private constructor(
             optimizer: Optimizer,
             targetErrorPercent: Double,
             onProgress: (Int, Double, Double) -> Unit,
-            shouldStop: () -> Boolean
+            shouldStop: () -> Boolean,
+            validationData: List<Pair<String, String>> = emptyList()
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
+            require(validationData.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
             require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
             val sequences = data.map { (q, a) ->
@@ -107,6 +129,15 @@ class CharacterLanguageModel private constructor(
             }.filter { it.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
             require(sequences.sumOf { it.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
+
+            val evaluationSequences = (validationData.ifEmpty { data }).map { (q, a) ->
+                val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
+                ids.take(512).toIntArray()
+            }.filter { it.size >= 3 }
+            require(evaluationSequences.isNotEmpty()) { "Проверочная выборка пуста." }
+            require(evaluationSequences.sumOf { it.size } <= 30_000) {
+                "Слишком много символов в проверочной выборке."
+            }
 
             val vocab = CharacterTokens.alphabet.size
             val random = Random.Default
@@ -182,19 +213,53 @@ class CharacterLanguageModel private constructor(
             var finalLoss = Double.POSITIVE_INFINITY
             var finalError = 100.0
             var blocks = 0
+            val sequenceOrder = sequences.indices.toMutableList()
+
+            fun evaluate(): Pair<Double, Double> {
+                var totalLoss = 0.0
+                var correct = 0
+                var count = 0
+                evaluationSequences.forEach { sequence ->
+                    var state = DoubleArray(hiddenSize)
+                    for (t in 1 until sequence.size) {
+                        val token = sequence[t - 1]
+                        val hidden = DoubleArray(hiddenSize) { j ->
+                            tanh(bh[j] + wx[j][token] +
+                                (0 until hiddenSize).sumOf { k -> wh[j][k] * state[k] })
+                        }
+                        val logits = DoubleArray(vocab) { j ->
+                            by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
+                        }
+                        val maxLogit = logits.maxOrNull() ?: 0.0
+                        val probabilities = DoubleArray(vocab) { j ->
+                            exp((logits[j] - maxLogit).coerceIn(-60.0, 0.0))
+                        }
+                        val probabilitySum = probabilities.sum().coerceAtLeast(1e-300)
+                        for (j in probabilities.indices) probabilities[j] /= probabilitySum
+                        val target = sequence[t]
+                        totalLoss -= ln(probabilities[target].coerceAtLeast(1e-12))
+                        if (probabilities.indices.maxByOrNull { probabilities[it] } == target) correct++
+                        count++
+                        state = hidden
+                    }
+                }
+                val safeCount = count.coerceAtLeast(1)
+                return (totalLoss / safeCount) to (100.0 * (1.0 - correct.toDouble() / safeCount))
+            }
+
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
                     if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
                     epoch++
-                    var lossSum = 0.0
-                    var correct = 0
-                    var count = 0
-                    sequences.shuffled(random).forEach { sequence ->
-                        if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                    sequenceOrder.shuffle(random)
+                    sequenceOrder.forEach { sequenceIndex ->
+                        val sequence = sequences[sequenceIndex]
+                        if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         for (t in 1 until sequence.size) {
-                            val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
+                            // states[0] is already a zero vector; reuse it for the first token.
+                            val prev = states[t - 1]
                             val (h, p) = run {
                                 val hidden = DoubleArray(hiddenSize) { j ->
                                     tanh(bh[j] + wx[j][sequence[t - 1]] +
@@ -204,15 +269,14 @@ class CharacterLanguageModel private constructor(
                                     by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
                                 }
                                 val mx = logits.maxOrNull() ?: 0.0
-                                val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
-                                val sum = exps.sum().coerceAtLeast(1e-300)
-                                hidden to DoubleArray(vocab) { exps[it] / sum }
+                                val probabilities = DoubleArray(vocab) { j ->
+                                    exp((logits[j] - mx).coerceIn(-60.0, 0.0))
+                                }
+                                val sum = probabilities.sum().coerceAtLeast(1e-300)
+                                for (j in probabilities.indices) probabilities[j] /= sum
+                                hidden to probabilities
                             }
                             states[t] = h; probs[t] = p
-                            val target = sequence[t]
-                            lossSum -= ln(p[target].coerceAtLeast(1e-12))
-                            if (p.indices.maxByOrNull { p[it] } == target) correct++
-                            count++
                         }
 
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
@@ -253,9 +317,11 @@ class CharacterLanguageModel private constructor(
                         grads += DoubleArray(gby.size) { i -> gby[i] * scale }
                         update(grads)
                     }
-                    finalLoss = lossSum / count.coerceAtLeast(1)
-                    finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
                 }
+                // Evaluate once per block, not once per epoch, to keep mobile training efficient.
+                val metrics = evaluate()
+                finalLoss = metrics.first
+                finalError = metrics.second
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
@@ -288,43 +354,80 @@ class CharacterLanguageModel private constructor(
                 val historyCount = input.readInt().also { require(it in 0..100_000) }
                 val history = List(historyCount) {
                     LanguageTrainingPoint(input.readInt(), input.readDouble(), input.readDouble())
-                        .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
+                        .also {
+                            require(it.epoch >= 0 && it.loss.isFinite() && it.loss >= 0.0)
+                            require(it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0)
+                        }
                 }
+                require(input.read() == -1) { "Файл модели содержит лишние или повреждённые данные." }
                 return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, wy, by, history)
             }
         }
     }
 }
 
-data class StoredCharacterModel(val name: String, val fileName: String, val tokenCount: Int, internal val model: CharacterLanguageModel)
+data class StoredCharacterModel(
+    val name: String,
+    val fileName: String,
+    val tokenCount: Int,
+    internal val model: CharacterLanguageModel? = null
+)
 
 class CharacterModelStore(private val directory: File) {
-    init { if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.") }
+    init {
+        if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.")
+        require(directory.isDirectory) { "Путь хранилища моделей не является папкой." }
+    }
 
     fun save(name: String, model: CharacterLanguageModel): StoredCharacterModel {
+        val safeName = name.trim().take(48)
+        require(safeName.isNotEmpty()) { "Название модели не может быть пустым." }
         val fileName = "model_" + java.util.UUID.randomUUID().toString().replace("-", "") + ".ncr"
         val file = File(directory, fileName)
         model.save(file)
         val meta = File(directory, "$fileName.name")
         val tempMeta = File(directory, "$fileName.name.tmp")
-        tempMeta.writeText(name.take(48))
-        if (meta.exists()) meta.delete()
-        if (!tempMeta.renameTo(meta)) {
+        try {
+            tempMeta.writeText(safeName, Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: Exception) {
             file.delete()
-            error("Не удалось сохранить название модели.")
+            throw IllegalStateException("Не удалось сохранить название модели.", e)
+        } finally {
+            if (tempMeta.exists()) tempMeta.delete()
         }
-        return StoredCharacterModel(name.take(48), fileName, CharacterTokens.alphabet.size, model)
+        return StoredCharacterModel(safeName, fileName, CharacterTokens.alphabet.size, model)
     }
 
+    // Listing is metadata-only: do not deserialize every network into RAM just to show names.
+    // The full file is validated only when the user opens a model.
     fun list(): List<StoredCharacterModel> = directory.listFiles { f ->
         f.name.matches(Regex("model_[a-f0-9]{32}\\.ncr"))
-    }?.mapNotNull { file ->
-        runCatching {
-            val nameFile = File(directory, "${file.name}.name")
-            val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
-            StoredCharacterModel(name, file.name, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
-        }.getOrNull()
-    }?.sortedBy { it.name.lowercase() } ?: emptyList()
+    }?.filter { file -> file.isFile && file.length() in 64L..(16L * 1024L * 1024L) }
+        ?.mapNotNull { file ->
+            runCatching {
+                val nameFile = File(directory, "${file.name}.name")
+                val storedName = if (nameFile.isFile && nameFile.length() <= 256) {
+                    nameFile.readText(Charsets.UTF_8).trim().take(48)
+                } else ""
+                StoredCharacterModel(
+                    storedName.ifBlank { file.nameWithoutExtension },
+                    file.name,
+                    CharacterTokens.alphabet.size
+                )
+            }.getOrNull()
+        }?.sortedBy { it.name.lowercase() } ?: emptyList()
 
     fun load(fileName: String): StoredCharacterModel {
         require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr"))) { "Недопустимое имя файла модели." }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 class NeuroCreateV2Activity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,7 +120,14 @@ private fun ChatFirstApp(directory: String) {
                         stopSignal.set(false)
                         training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
                         status = "Подготовка символьных токенов…"
-                        val data = pairs.map { it.prompt to it.answer }
+                        val allData = pairs.map { it.prompt to it.answer }
+                        // Keep a deterministic 20% holdout when enough pairs exist.
+                        // With very small datasets, use the training set for honest UI messaging.
+                        val validationIndices = if (allData.size >= 5) {
+                            allData.indices.shuffled(Random(42)).take((allData.size / 5).coerceAtLeast(1)).toSet()
+                        } else emptySet()
+                        val data = allData.filterIndexed { index, _ -> index !in validationIndices }
+                        val validationData = allData.filterIndexed { index, _ -> index in validationIndices }
                         val name = modelName.trim()
                         scope.launch {
                             try {
@@ -129,7 +137,8 @@ private fun ChatFirstApp(directory: String) {
                                         onProgress = { e, l, errorRate ->
                                             scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                         },
-                                        shouldStop = { stopSignal.get() }
+                                        shouldStop = { stopSignal.get() },
+                                        validationData = validationData
                                     )
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
@@ -143,8 +152,18 @@ private fun ChatFirstApp(directory: String) {
                     Text(status)
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Ошибка: ${"%.2f".format(errorPercent)}%")
-                        Text(if (targetError.toDoubleOrNull() == 0.0) "Режим 0%: проверка каждые 10 000 эпох, максимум 5 повторов после первой проверки." else "Обучение продолжается до достижения заданной ошибки или ручной остановки.")
+                        Text("Эпоха: $progress · Проверочная Loss: ${"%.5f".format(loss)} · Проверочная ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text(
+                            if (targetError.toDoubleOrNull() == 0.0)
+                                "Режим 0%: проверка каждые 10 000 эпох, максимум 5 повторов после первой проверки."
+                            else "Обучение продолжается до достижения целевой проверочной ошибки или ручной остановки."
+                        )
+                        Text(
+                            if (pairs.size < 5) "Мало примеров: оценка временно проводится на обучающих данных."
+                            else "Качество оценивается на отдельной проверочной выборке, не используемой для обновления весов.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.LightGray
+                        )
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -168,18 +187,34 @@ private fun ChatFirstApp(directory: String) {
                         Button(enabled = active != null && chatInput.isNotBlank() && !generating, onClick = {
                             val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
                             val model = active!!.model
-                            scope.launch {
-                                val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
-                                messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
+                            if (model == null) {
+                                messages = messages + ChatLine(false, "Модель не загружена. Открой её заново в разделе «Модели».")
                                 generating = false
+                                return@Button
+                            }
+                            scope.launch {
+                                try {
+                                    val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
+                                    messages = messages + ChatLine(false, response.ifBlank {
+                                        "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть."
+                                    })
+                                } catch (_: Exception) {
+                                    messages = messages + ChatLine(false, "Не удалось получить ответ. Попробуй ещё раз.")
+                                } finally {
+                                    generating = false
+                                }
                             }
                         }) { Text("Отправить") }
                     }
                     Text("Рекуррентная символьная сеть обучается переносить скрытое состояние по последовательности. Качество зависит от объёма и разнообразия примеров.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 }
-                2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                2 -> Column(
+                    Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
                     Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
                     models.forEach { model ->
                         ElevatedCard {
@@ -189,14 +224,27 @@ private fun ChatFirstApp(directory: String) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
-                                            active = withContext(Dispatchers.IO) { store.load(model.fileName) }
-                                            messages = listOf(ChatLine(false, "Модель «${model.name}» загружена. Напиши сообщение."))
-                                            tab = 1
+                                            try {
+                                                val loaded = withContext(Dispatchers.IO) { store.load(model.fileName) }
+                                                active = loaded
+                                                messages = listOf(ChatLine(false, "Модель «${model.name}» загружена. Напиши сообщение."))
+                                                error = null
+                                                tab = 1
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Не удалось загрузить модель."
+                                            }
                                         }
                                     }) { Text("Открыть чат") }
                                     TextButton(onClick = {
-                                        store.delete(model.fileName); models = store.list()
-                                        if (active?.fileName == model.fileName) active = null
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { store.delete(model.fileName) }
+                                                models = withContext(Dispatchers.IO) { store.list() }
+                                                if (active?.fileName == model.fileName) active = null
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Не удалось удалить модель."
+                                            }
+                                        }
                                     }) { Text("Удалить") }
                                 }
                             }
@@ -226,7 +274,16 @@ private fun ChatFirstApp(directory: String) {
 
 @Composable
 private fun TokenDistribution(rows: List<PairRow>) {
-    val counts = remember(rows) { rows.flatMap { (it.prompt + it.answer).lowercase().toList() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(18) }
+    val counts = remember(rows) {
+        val frequencies = mutableMapOf<Char, Int>()
+        rows.forEach { row ->
+            (row.prompt + row.answer).forEach { char ->
+                val token = char.lowercaseChar()
+                frequencies[token] = (frequencies[token] ?: 0) + 1
+            }
+        }
+        frequencies.entries.sortedByDescending { it.value }.take(18)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         counts.forEach { entry ->
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

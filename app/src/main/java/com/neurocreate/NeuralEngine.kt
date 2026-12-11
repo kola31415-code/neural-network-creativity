@@ -116,7 +116,8 @@ class DenseNetwork(
         epochs: Int,
         onProgress: (Int, Double) -> Unit,
         validationInputs: List<DoubleArray> = inputs,
-        validationTargets: List<DoubleArray> = targets
+        validationTargets: List<DoubleArray> = targets,
+        shouldStop: () -> Boolean = { false }
     ): TrainingResult {
         require(inputs.isNotEmpty() && inputs.size <= 20_000 && inputs.size == targets.size)
         require(epochs in 1..100_000)
@@ -138,10 +139,14 @@ class DenseNetwork(
         val totalEpochs = epochs.coerceIn(1, 100_000)
 
         val progressInterval = maxOf(1, totalEpochs / 100)
+        // Reuse the index buffer instead of allocating a shuffled list on every epoch.
+        val order = inputs.indices.toMutableList()
         for (epoch in 1..totalEpochs) {
+            if (shouldStop()) break
             var epochLoss = 0.0
-            val order = inputs.indices.shuffled()
+            order.shuffle()
             for (start in order.indices step batchSize) {
+                if (shouldStop()) break
                 val batchEnd = minOf(start + batchSize, order.size)
                 val gW = weights.map { layer -> Array(layer.size) { DoubleArray(layer[0].size) } }
                 val gB = biases.map { DoubleArray(it.size) }
@@ -180,6 +185,8 @@ class DenseNetwork(
                 }
                 applyGradients(gW, gB, batchEnd - start)
             }
+            // Do not publish a misleading partial-epoch loss when cancellation was requested.
+            if (shouldStop()) break
 
             epochLoss /= inputs.size
             if (!epochLoss.isFinite()) error("Ошибка: значение Loss стало бесконечным")
