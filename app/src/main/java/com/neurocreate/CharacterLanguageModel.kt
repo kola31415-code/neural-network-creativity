@@ -5,6 +5,7 @@ import java.io.DataOutputStream
 import java.io.File
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.tanh
 import kotlin.random.Random
 
@@ -48,16 +49,17 @@ class CharacterLanguageModel private constructor(
     fun generate(prompt: String, maxChars: Int): String {
         val prefix = CharacterTokens.encode("вопрос: $prompt\nответ:")
         var state = DoubleArray(hiddenSize)
-        prefix.forEach { state = step(it, state).first }
+        for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
+        var lastToken = prefix.last()
         val result = StringBuilder()
         repeat(maxChars.coerceIn(1, 500)) {
-            val probabilities = step(CharacterTokens.id(' '), state)
-            val next = probabilities.second.indices.maxByOrNull { probabilities.second[it] } ?: return@repeat
+            val (nextState, probabilities) = step(lastToken, state)
+            val next = probabilities.indices.maxByOrNull { probabilities[it] } ?: return@repeat
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
-            state = probabilities.first
-            state = step(next, state).first
+            state = nextState
+            lastToken = next
         }
         return result.toString().trim()
     }
