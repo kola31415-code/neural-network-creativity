@@ -184,7 +184,7 @@ class CharacterLanguageModel private constructor(
             var blocks = 0
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
-                    if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                    if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
                     epoch++
                     var lossSum = 0.0
                     var correct = 0
