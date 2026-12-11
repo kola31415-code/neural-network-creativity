@@ -214,6 +214,7 @@ private fun ChatFirstApp(directory: String) {
                 ) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
                     Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
                     models.forEach { model ->
                         ElevatedCard {
