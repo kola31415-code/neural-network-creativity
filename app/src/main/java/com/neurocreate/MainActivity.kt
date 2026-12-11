@@ -2,6 +2,9 @@ package com.neurocreate
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import java.io.File
+import java.io.FileOutputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,7 +25,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NeuroCreateApp(::readCsv) }
+        setContent { NeuroCreateApp(::readCsv, ::importModel) }
     }
 
     private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
@@ -50,16 +53,94 @@ class MainActivity : ComponentActivity() {
         require(rows.size <= 20_000) { "Слишком много строк (максимум 20 000)" }
         val width = rows.first().size
         require(width in 2..257 && rows.all { it.size == width }) {
-            "В CSV нужны одинаковые числовые строки: 1–256 входных столбцов и 1 целевой"
+            "В CSV нужны одинаковые числовые строки: 1–256 входных столбцов и 1 целевая"
         }
         require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
+    }
+
+    private fun importModel(uri: Uri): String {
+        val displayName = contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }.orEmpty()
+        require(displayName.endsWith(".gguf", ignoreCase = true)) {
+            "Выбери файл языковой модели с расширением .gguf"
+        }
+
+        val modelDirectory = File(filesDir, "models")
+        check(modelDirectory.isDirectory || modelDirectory.mkdirs()) {
+            "Не удалось создать внутреннее хранилище моделей"
+        }
+        val target = File(modelDirectory, "current.gguf")
+        val temporary = File.createTempFile("model-import-", ".tmp", modelDirectory)
+        var backup: File? = null
+
+        try {
+            val availableAtStart = modelDirectory.usableSpace
+            var copiedBytes = 0L
+            val input = contentResolver.openInputStream(uri) ?: error("Не удалось открыть файл модели")
+            input.use { source ->
+                FileOutputStream(temporary).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        copiedBytes += count
+                        require(copiedBytes <= MAX_GGUF_MODEL_BYTES) {
+                            "Модель слишком большая. Максимальный размер импорта — 2 ГБ."
+                        }
+                        require(availableAtStart <= 0L || copiedBytes <= availableAtStart) {
+                            "Недостаточно свободного места для импорта модели."
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
+            }
+            require(copiedBytes > 0L && temporary.length() == copiedBytes) {
+                "Файл модели пуст или скопирован не полностью."
+            }
+
+            // Keep the previous model until the new file has been copied and verified.
+            if (target.exists()) {
+                backup = File(modelDirectory, "previous-${System.nanoTime()}.gguf")
+                check(target.renameTo(backup)) { "Не удалось сохранить предыдущую модель." }
+            }
+            if (!temporary.renameTo(target)) {
+                backup?.let { previous ->
+                    check(previous.renameTo(target)) { "Новая модель не сохранена; предыдущая осталась в резервной копии." }
+                    backup = null
+                }
+                error("Не удалось завершить сохранение новой модели.")
+            }
+            backup?.delete()
+            return target.absolutePath
+        } catch (error: Exception) {
+            temporary.delete()
+            if (backup?.exists() == true && !target.exists()) {
+                backup.renameTo(target)
+            }
+            throw error
+        }
+    }
+
+    private companion object {
+        const val MAX_GGUF_MODEL_BYTES = 2L * 1024L * 1024L * 1024L
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>) {
+private fun NeuroCreateApp(
+    importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>,
+    importModel: (Uri) -> String
+) {
     var page by remember { mutableIntStateOf(0) }
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
@@ -112,11 +193,11 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
+                    listOf("Конструктор", "Обучение", "Результат", "Чат ИИ").forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = page == index,
                             onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
+                            icon = { Text(listOf("⚙", "▶", "⌁", "✦")[index]) },
                             label = { Text(label) }
                         )
                     }
@@ -303,7 +384,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                             dataSnapshot.map { it.second },
                                             epochCount,
                                             { epoch, currentLoss ->
-                                                launch(Dispatchers.Main) {
+                                                scope.launch {
                                                     progress = epoch
                                                     loss = currentLoss
                                                 }
@@ -312,16 +393,15 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                             validationSnapshot.map { it.second }
                                         )
                                     }
-                                    resultScale = activeScale
-                                    resultIsCalculator = calculatorMode
                                     history = result.history
-                                    predictions = result.predictions
-                                    expectedValues = result.expected
+                                    predictions = result.predictions.map { row -> if (calculatorMode) doubleArrayOf(row[0] * activeScale) else row }
+                                    expectedValues = result.expected.map { row -> if (calculatorMode) doubleArrayOf(row[0] * activeScale) else row }
+                                    resultScale = if (calculatorMode) activeScale else 1.0
                                     status = "Обучение завершено"
                                     page = 2
                                 } catch (e: Exception) {
                                     errorMessage = e.message ?: "Ошибка обучения"
-                                    status = "Обучение остановлено"
+                                    status = "Обучение не завершено"
                                 } finally {
                                     isTraining = false
                                 }
@@ -330,33 +410,22 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (isTraining) "Обучение…" else "Начать обучение") }
                     errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text(
-                        "Важно: длительное обучение расходует заряд и нагревает телефон. Начинай с небольших наборов данных и архитектур.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray
-                    )
                 }
-                else -> Column(
+                2 -> Column(
                     Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("Результаты", style = MaterialTheme.typography.headlineSmall)
-                    if (history.isEmpty()) {
-                        Text("Пока нет результатов. Запусти обучение.")
-                    } else {
+                    if (history.isNotEmpty()) {
                         Text("Последний Loss: ${"%.6f".format(history.last().loss)}")
-                        Text("График ошибки")
                         LossChart(history)
-                        Text(
-                            if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (resultIsCalculator && predictions.isNotEmpty()) {
-                            val meanAbsoluteError = predictions.indices.map { index ->
-                                kotlin.math.abs(predictions[index][0] - expectedValues[index][0]) * resultScale
-                            }.average()
-                            Text("Средняя абсолютная ошибка на новых примерах: ${"%.4f".format(meanAbsoluteError)}")
-                        }
+                        Text("История обучения: ${history.size} точек")
+                    }
+                    if (predictions.isNotEmpty()) {
+                        val meanAbsoluteError = predictions.zip(expectedValues).flatMap { (a, b) ->
+                            a.indices.map { kotlin.math.abs(a[it] - b[it]) }
+                        }.average()
+                        Text("Средняя абсолютная ошибка: ${"%.4f".format(meanAbsoluteError)}")
                         predictions.take(12).forEachIndexed { index, output ->
                             val predicted = output.firstOrNull()?.times(resultScale) ?: 0.0
                             val expected = expectedValues.getOrNull(index)?.firstOrNull()?.times(resultScale)
@@ -367,6 +436,10 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         }
                     }
                 }
+                3 -> LocalChatScreen(
+                    importModel = importModel,
+                    modifier = Modifier.padding(padding)
+                )
             }
         }
     }
