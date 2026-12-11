@@ -100,7 +100,7 @@ class CharacterLanguageModel private constructor(
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
-            require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..99.9)
+            require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
             val sequences = data.map { (q, a) ->
                 val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
                 ids.take(512).toIntArray()
