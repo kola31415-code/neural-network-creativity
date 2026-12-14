@@ -181,6 +181,8 @@ class CharacterLanguageModel private constructor(
                         }
                     }
                 }
+                tau.indices.forEach { tau[it] = tau[it].coerceIn(0.05, 20.0) }
+                equilibrium.indices.forEach { equilibrium[it] = equilibrium[it].coerceIn(-10.0, 10.0) }
             }
 
             val history = mutableListOf<LanguageTrainingPoint>()
