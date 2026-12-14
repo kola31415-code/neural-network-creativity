@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, master ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, feature/cnn-image-classifier-core ]
 permissions:
   contents: read
 concurrency:
