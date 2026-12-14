@@ -9,7 +9,7 @@ class DialogueContextTest {
     fun includesOnlyRecentTurnsAndCurrentMessageInOrder() {
         val history = listOf(
             true to "старое сообщение",
-            false to "старый ответ",
+            false to "архивный ответ",
             true to "предыдущее сообщение",
             false to "предыдущий ответ",
             true to "ещё более старый вопрос",
@@ -21,7 +21,7 @@ class DialogueContextTest {
         val prompt = DialogueContext.build(history, "Меня зовут Геоан.")
 
         assertFalse(prompt.contains("старое сообщение"))
-        assertFalse(prompt.contains("старый ответ"))
+        assertFalse(prompt.contains("архивный ответ"))
         assertTrue(prompt.contains("предыдущее сообщение"))
         assertTrue(prompt.contains("Как меня зовут?"))
         assertTrue(prompt.contains("Ты пока не называл имя."))
