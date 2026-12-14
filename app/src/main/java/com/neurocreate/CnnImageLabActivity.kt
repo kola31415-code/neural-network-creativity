@@ -69,6 +69,7 @@ private fun CnnImageLab(directory: File) {
     var totalEpochs by remember { mutableIntStateOf(0) }
     var loss by remember { mutableStateOf(0.0) }
     var accuracy by remember { mutableStateOf(0.0) }
+    var validationAccuracy by remember { mutableStateOf(0.0) }
     var status by remember { mutableStateOf("Добавь фотографии и укажи для каждой название класса.") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -176,12 +177,16 @@ private fun CnnImageLab(directory: File) {
                                 error = "Нужно от 2 до 128 разных классов."
                                 return@OutlinedButton
                             }
-                            if (samples.size < classes.size * 2) {
-                                error = "Добавь хотя бы по две фотографии на каждый класс."
+                            val snapshot = samples.toList()
+                            val perClass = snapshot.groupBy { it.label }.values.map { it.shuffled() }
+                            if (perClass.any { it.size < 3 }) {
+                                error = "Добавь минимум три фотографии на каждый класс: две для обучения и одну для проверки."
                                 return@OutlinedButton
                             }
+                            val trainingSamples = perClass.flatMap { it.dropLast(1) }
+                            val validationSamples = perClass.map { it.last() }
                             val workPerImage = 8L * 30 * 30 * 3 * 3 + 8L * 15 * 15 * classes.size
-                            val plannedEpochs = minOf(300, (200_000_000L / (samples.size * workPerImage)).toInt())
+                            val plannedEpochs = minOf(300, (200_000_000L / (trainingSamples.size * workPerImage)).toInt())
                             if (plannedEpochs < 1) {
                                 error = "Набор слишком велик для безопасного запуска на телефоне."
                                 return@OutlinedButton
@@ -191,9 +196,9 @@ private fun CnnImageLab(directory: File) {
                             totalEpochs = plannedEpochs
                             loss = 0.0
                             accuracy = 0.0
+                            validationAccuracy = 0.0
                             error = null
                             status = "Обучение CNN на устройстве…"
-                            val snapshot = samples.toList()
                             scope.launch {
                                 try {
                                     val model = withContext(Dispatchers.Default) {
@@ -205,13 +210,15 @@ private fun CnnImageLab(directory: File) {
                                         )
                                         val network = ConvolutionalClassifier(config)
                                         network.train(
-                                            training = snapshot.map { CnnImage(it.pixels, indices.getValue(it.label)) },
+                                            training = trainingSamples.map { CnnImage(it.pixels, indices.getValue(it.label)) },
+                                            validation = validationSamples.map { CnnImage(it.pixels, indices.getValue(it.label)) },
                                             epochs = plannedEpochs,
                                             onProgress = { point ->
                                                 scope.launch {
                                                     progress = point.epoch
                                                     loss = point.loss
                                                     accuracy = point.accuracyPercent
+                                                    validationAccuracy = point.validationAccuracyPercent
                                                 }
                                             }
                                         )
@@ -241,7 +248,7 @@ private fun CnnImageLab(directory: File) {
                     ) { Text(if (training) "Обучение…" else "Обучить CNN (до $totalEpochs эпох)") }
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Точность: ${"%.1f".format(accuracy)}%")
+                        Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Обучение: ${"%.1f".format(accuracy)}% · Проверка: ${"%.1f".format(validationAccuracy)}%")
                     }
                     Text(status)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
