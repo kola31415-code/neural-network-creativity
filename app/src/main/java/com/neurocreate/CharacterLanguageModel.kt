@@ -27,6 +27,9 @@ class CharacterLanguageModel private constructor(
     private val wx: Array<DoubleArray>,
     private val wh: Array<DoubleArray>,
     private val bh: DoubleArray,
+    private val tau: DoubleArray,
+    private val equilibrium: DoubleArray,
+    val usesLiquidLayer: Boolean,
     private val wy: Array<DoubleArray>,
     private val by: DoubleArray,
     val history: List<LanguageTrainingPoint>
@@ -35,7 +38,7 @@ class CharacterLanguageModel private constructor(
 
     private fun step(token: Int, previous: DoubleArray): Pair<DoubleArray, DoubleArray> {
         val h = DoubleArray(hiddenSize) { j ->
-            tanh(bh[j] + wx[j][token] + (0 until hiddenSize).sumOf { k -> wh[j][k] * previous[k] })
+            run { val z = bh[j] + wx[j][token] + (0 until hiddenSize).sumOf { k -> wh[j][k] * previous[k] }; if (!usesLiquidLayer) tanh(z) else { val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0))); previous[j] + 0.1 * (-previous[j] / tau[j] + gate * (equilibrium[j] - previous[j])) } }
         }
         val logits = DoubleArray(vocab) { j ->
             by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * h[k] }
@@ -77,6 +80,7 @@ class CharacterLanguageModel private constructor(
                 matrix.forEach { row -> row.forEach(out::writeDouble) }
             }
             writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+            out.writeBoolean(usesLiquidLayer); tau.forEach(out::writeDouble); equilibrium.forEach(out::writeDouble)
             writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
             out.writeInt(history.size)
             history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
@@ -86,7 +90,8 @@ class CharacterLanguageModel private constructor(
     }
 
     companion object {
-        private const val MAGIC = 0x4E435232
+        private const val MAGIC = 0x4E435233
+        private const val LEGACY_MAGIC = 0x4E435232
         private const val MAX_FILE_SIZE = 16L * 1024 * 1024
 
         fun train(
@@ -95,6 +100,7 @@ class CharacterLanguageModel private constructor(
             learningRate: Double,
             optimizer: Optimizer,
             targetErrorPercent: Double,
+            useLiquidLayer: Boolean = true,
             onProgress: (Int, Double, Double) -> Unit,
             shouldStop: () -> Boolean
         ): CharacterLanguageModel {
@@ -113,10 +119,13 @@ class CharacterLanguageModel private constructor(
             val wx = Array(hiddenSize) { DoubleArray(vocab) { random.nextDouble(-0.08, 0.08) } }
             val wh = Array(hiddenSize) { DoubleArray(hiddenSize) { random.nextDouble(-0.04, 0.04) } }
             val bh = DoubleArray(hiddenSize)
+            val tau = DoubleArray(hiddenSize) { 1.0 }
+            val equilibrium = DoubleArray(hiddenSize)
             val wy = Array(vocab) { DoubleArray(hiddenSize) { random.nextDouble(-0.08, 0.08) } }
             val by = DoubleArray(vocab)
             val params = mutableListOf<DoubleArray>()
             wx.forEach { params += it }; wh.forEach { params += it }; params += bh
+            params += tau; params += equilibrium
             wy.forEach { params += it }; params += by
             val m = params.map { DoubleArray(it.size) }
             val v = params.map { DoubleArray(it.size) }
@@ -184,7 +193,7 @@ class CharacterLanguageModel private constructor(
             var blocks = 0
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
-                    if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
+                    if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     epoch++
                     var lossSum = 0.0
                     var correct = 0
@@ -193,12 +202,17 @@ class CharacterLanguageModel private constructor(
                         if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
+                        val gates = Array(sequence.size) { DoubleArray(hiddenSize) }
                         for (t in 1 until sequence.size) {
                             val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val (h, p) = run {
                                 val hidden = DoubleArray(hiddenSize) { j ->
-                                    tanh(bh[j] + wx[j][sequence[t - 1]] +
-                                        (0 until hiddenSize).sumOf { k -> wh[j][k] * prev[k] })
+                                    val z = bh[j] + wx[j][sequence[t - 1]] + (0 until hiddenSize).sumOf { k -> wh[j][k] * prev[k] }
+                                    if (!useLiquidLayer) tanh(z) else {
+                                        val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
+                                        gates[t][j] = gate
+                                        prev[j] + 0.1 * (-prev[j] / tau[j] + gate * (equilibrium[j] - prev[j]))
+                                    }
                                 }
                                 val logits = DoubleArray(vocab) { j ->
                                     by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
@@ -218,6 +232,8 @@ class CharacterLanguageModel private constructor(
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
                         val gwh = Array(hiddenSize) { DoubleArray(hiddenSize) }
                         val gbh = DoubleArray(hiddenSize)
+                        val gTau = DoubleArray(hiddenSize)
+                        val gEquilibrium = DoubleArray(hiddenSize)
                         val gwy = Array(vocab) { DoubleArray(hiddenSize) }
                         val gby = DoubleArray(vocab)
                         var future = DoubleArray(hiddenSize)
@@ -231,17 +247,21 @@ class CharacterLanguageModel private constructor(
                             val dh = DoubleArray(hiddenSize) { k ->
                                 future[k] + (0 until vocab).sumOf { j -> wy[j][k] * dlogits[j] }
                             }
-                            val dz = DoubleArray(hiddenSize) { k -> dh[k] * (1.0 - states[t][k] * states[t][k]) }
+                            val previousState = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
+                            val dz = DoubleArray(hiddenSize) { k -> if (!useLiquidLayer) dh[k] * (1.0 - states[t][k] * states[t][k]) else dh[k] * 0.1 * (equilibrium[k] - previousState[k]) * gates[t][k] * (1.0 - gates[t][k]) }
                             for (j in 0 until hiddenSize) {
                                 gbh[j] += dz[j]
                                 gwx[j][sequence[t - 1]] += dz[j]
                                 for (k in 0 until hiddenSize) {
-                                    val prev = if (t == 1) 0.0 else states[t - 1][k]
-                                    gwh[j][k] += dz[j] * prev
+                                    gwh[j][k] += dz[j] * previousState[k]
                                 }
                             }
+                            if (useLiquidLayer) for (k in 0 until hiddenSize) {
+                                gTau[k] += dh[k] * 0.1 * previousState[k] / (tau[k] * tau[k])
+                                gEquilibrium[k] += dh[k] * 0.1 * gates[t][k]
+                            }
                             future = DoubleArray(hiddenSize) { k ->
-                                (0 until hiddenSize).sumOf { j -> wh[j][k] * dz[j] }
+                                (0 until hiddenSize).sumOf { j -> wh[j][k] * dz[j] } + if (useLiquidLayer) dh[k] * (1.0 - 0.1 / tau[k] - 0.1 * gates[t][k]) else 0.0
                             }
                         }
                         val scale = 1.0 / (sequence.size - 1)
@@ -249,6 +269,8 @@ class CharacterLanguageModel private constructor(
                         gwx.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         gwh.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         grads += DoubleArray(gbh.size) { i -> gbh[i] * scale }
+                        grads += DoubleArray(gTau.size) { i -> gTau[i] * scale }
+                        grads += DoubleArray(gEquilibrium.size) { i -> gEquilibrium[i] * scale }
                         gwy.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         grads += DoubleArray(gby.size) { i -> gby[i] * scale }
                         update(grads)
@@ -263,13 +285,14 @@ class CharacterLanguageModel private constructor(
                 if (finalError <= stopThreshold) break
                 if (zeroTarget && blocks >= 6) break
             }
-            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, wy, by, history)
+            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
         }
 
         fun load(file: File): CharacterLanguageModel {
             require(file.isFile && file.length() in 64..MAX_FILE_SIZE) { "Файл модели отсутствует, слишком большой или повреждён." }
             DataInputStream(file.inputStream().buffered()).use { input ->
-                require(input.readInt() == MAGIC) { "Неизвестный формат модели." }
+                val magic = input.readInt()
+                require(magic == MAGIC || magic == LEGACY_MAGIC) { "Неизвестный формат модели." }
                 val hidden = input.readInt().also { require(it in 8..128) }
                 val optimizer = Optimizer.entries[input.readInt().also { require(it in Optimizer.entries.indices) }]
                 val rate = input.readDouble().also { require(it.isFinite() && it in 1e-6..1.0) }
@@ -282,6 +305,14 @@ class CharacterLanguageModel private constructor(
                 val wh = readMatrix(hidden, hidden)
                 require(input.readInt() == hidden)
                 val bh = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite()) } }
+                val useLiquidLayer: Boolean
+                val tau: DoubleArray
+                val equilibrium: DoubleArray
+                if (magic == MAGIC) {
+                    useLiquidLayer = input.readBoolean()
+                    tau = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite() && it in 0.05..20.0) } }
+                    equilibrium = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite()) } }
+                } else { useLiquidLayer = false; tau = DoubleArray(hidden) { 1.0 }; equilibrium = DoubleArray(hidden) }
                 val wy = readMatrix(vocab, hidden)
                 require(input.readInt() == vocab)
                 val by = DoubleArray(vocab) { input.readDouble().also { require(it.isFinite()) } }
@@ -290,7 +321,7 @@ class CharacterLanguageModel private constructor(
                     LanguageTrainingPoint(input.readInt(), input.readDouble(), input.readDouble())
                         .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
                 }
-                return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, wy, by, history)
+                return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
             }
         }
     }
