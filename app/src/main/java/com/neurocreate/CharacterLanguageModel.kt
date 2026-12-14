@@ -68,7 +68,7 @@ class CharacterLanguageModel private constructor(
         var lastToken = prefix.last()
         val result = StringBuilder()
         val recentTokens = ArrayDeque<Int>()
-        val random = seed?.let(::Random) ?: Random.Default
+        val random = seed?.let { Random(it) } ?: Random.Default
 
         repeat(maxChars.coerceIn(1, 500)) {
             val (nextState, probabilities) = step(lastToken, state)
