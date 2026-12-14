@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class NeuroCreateV2Activity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,16 +56,22 @@ private fun ChatFirstApp(directory: String) {
     var useLiquidLayer by remember { mutableStateOf(true) }
     var economyMode by remember { mutableStateOf(true) }
     val thermalStatus = remember { mutableIntStateOf(-1) }
+    val thermalStatusCode = remember { AtomicInteger(-1) }
     DisposableEffect(context) {
         val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? PowerManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             thermalStatus.intValue = powerManager.currentThermalStatus
+            thermalStatusCode.set(powerManager.currentThermalStatus)
             val mainExecutor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
-            val listener = PowerManager.OnThermalStatusChangedListener { status -> thermalStatus.intValue = status }
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                thermalStatusCode.set(status)
+                thermalStatus.intValue = status
+            }
             powerManager.addThermalStatusListener(mainExecutor, listener)
             onDispose { powerManager.removeThermalStatusListener(listener) }
         } else {
             thermalStatus.intValue = -1
+            thermalStatusCode.set(-1)
             onDispose { }
         }
     }
@@ -181,7 +188,7 @@ private fun ChatFirstApp(directory: String) {
                                             shouldStop = { stopSignal.get() },
                                             cooldownMillis = if (economyMode) 8L else 0L,
                                             thermalCooldownMillis = {
-                                                when (thermalStatus.intValue) {
+                                                when (thermalStatusCode.get()) {
                                                     PowerManager.THERMAL_STATUS_MODERATE -> 12L
                                                     PowerManager.THERMAL_STATUS_SEVERE -> 30L
                                                     PowerManager.THERMAL_STATUS_CRITICAL -> 60L
