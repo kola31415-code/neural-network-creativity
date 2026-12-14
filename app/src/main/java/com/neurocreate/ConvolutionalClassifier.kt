@@ -1,5 +1,13 @@
 package com.neurocreate
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sqrt
@@ -96,6 +104,49 @@ class ConvolutionalClassifier(val config: CnnConfig) {
     fun predict(image: CnnImage): Int {
         val output = probabilities(image)
         return output.indices.maxByOrNull { output[it] } ?: 0
+    }
+
+    /** Saves the complete architecture and learned parameters to a local file. */
+    fun save(file: File) {
+        val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
+        if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
+        require(parent.isDirectory) { "Папка моделей недоступна." }
+        val temporary = File.createTempFile("cnn-model-", ".tmp", parent)
+        try {
+            FileOutputStream(temporary).use { stream ->
+                DataOutputStream(stream.buffered()).use { output ->
+                    output.writeInt(MAGIC)
+                    output.writeInt(FORMAT_VERSION)
+                    output.writeInt(config.imageWidth)
+                    output.writeInt(config.imageHeight)
+                    output.writeInt(config.inputChannels)
+                    output.writeInt(config.filters)
+                    output.writeInt(config.kernelSize)
+                    output.writeInt(config.poolSize)
+                    output.writeInt(config.classes)
+                    output.writeDouble(config.learningRate)
+                    output.writeInt(config.seed)
+                    kernels.forEach { filter ->
+                        filter.forEach { channel ->
+                            channel.forEach { row -> row.forEach(output::writeDouble) }
+                        }
+                    }
+                    convBias.forEach(output::writeDouble)
+                    denseWeights.forEach { row -> row.forEach(output::writeDouble) }
+                    denseBias.forEach(output::writeDouble)
+                    output.flush()
+                    stream.fd.sync()
+                }
+            }
+            require(temporary.length() in 32..MAX_MODEL_FILE_SIZE) { "Файл модели имеет недопустимый размер." }
+            try {
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
     }
 
     fun train(
@@ -268,10 +319,58 @@ class ConvolutionalClassifier(val config: CnnConfig) {
     }
 
     companion object {
+        private const val MAGIC = 0x4E43434E
+        private const val FORMAT_VERSION = 1
+        private const val MAX_MODEL_FILE_SIZE = 32L * 1024 * 1024
         private const val MAX_PARAMETERS = 1_000_000L
         private const val MAX_TRAINING_IMAGES = 2_000
         private const val MAX_VALIDATION_IMAGES = 5_000
         private const val MAX_EPOCHS = 20_000
         private const val MAX_TRAINING_WORK = 200_000_000L
+
+        /** Loads a validated CNN checkpoint saved by [save]. */
+        fun load(file: File): ConvolutionalClassifier {
+            require(file.isFile && file.length() in 32..MAX_MODEL_FILE_SIZE) {
+                "Файл модели не найден, повреждён или слишком велик."
+            }
+            DataInputStream(FileInputStream(file).buffered()).use { input ->
+                require(input.readInt() == MAGIC) { "Неизвестный формат CNN-модели." }
+                require(input.readInt() == FORMAT_VERSION) { "Версия CNN-модели не поддерживается." }
+                val config = CnnConfig(
+                    imageWidth = input.readInt(),
+                    imageHeight = input.readInt(),
+                    inputChannels = input.readInt(),
+                    filters = input.readInt(),
+                    kernelSize = input.readInt(),
+                    poolSize = input.readInt(),
+                    classes = input.readInt(),
+                    learningRate = input.readDouble(),
+                    seed = input.readInt()
+                )
+                val model = ConvolutionalClassifier(config)
+                model.kernels.forEach { filter ->
+                    filter.forEach { channel ->
+                        channel.forEach { row ->
+                            row.indices.forEach { index ->
+                                row[index] = input.readDouble().also { require(it.isFinite()) }
+                            }
+                        }
+                    }
+                }
+                model.convBias.indices.forEach { index ->
+                    model.convBias[index] = input.readDouble().also { require(it.isFinite()) }
+                }
+                model.denseWeights.forEach { row ->
+                    row.indices.forEach { index ->
+                        row[index] = input.readDouble().also { require(it.isFinite()) }
+                    }
+                }
+                model.denseBias.indices.forEach { index ->
+                    model.denseBias[index] = input.readDouble().also { require(it.isFinite()) }
+                }
+                require(input.read() == -1) { "В файле CNN-модели есть лишние данные." }
+                return model
+            }
+        }
     }
 }
