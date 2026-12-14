@@ -23,7 +23,7 @@ class LiquidTimeConstantLayer(
     private val recurrentWeights = Array(units) { DoubleArray(units) { random.nextDouble(-0.04, 0.04) } }
     private val bias = DoubleArray(units)
     private val tau = DoubleArray(units) { 1.0 }
-    private val equilibrium = DoubleArray(units)
+    private val equilibrium = DoubleArray(units) { random.nextDouble(-0.1, 0.1) }
     private val gradInput = Array(units) { DoubleArray(inputSize) }
     private val gradRecurrent = Array(units) { DoubleArray(units) }
     private val gradBias = DoubleArray(units)
