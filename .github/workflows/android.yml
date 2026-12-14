@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
 permissions:
   contents: read
+concurrency:
+  group: neuro-create-android-build
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,3 +31,4 @@ jobs:
         with:
           name: neuro-create-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
