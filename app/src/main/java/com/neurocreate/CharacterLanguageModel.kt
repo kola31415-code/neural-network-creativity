@@ -9,6 +9,12 @@ import kotlin.math.pow
 import kotlin.math.tanh
 import kotlin.random.Random
 
+private fun dotProduct(left: DoubleArray, right: DoubleArray): Double {
+    var sum = 0.0
+    for (i in left.indices) sum += left[i] * right[i]
+    return sum
+}
+
 object CharacterTokens {
     val alphabet: List<Char> = (" абвгдеёжзийклмнопрстуфхцчшщъыьэюя" +
         "abcdefghijklmnopqrstuvwxyz" + "0123456789" +
@@ -38,10 +44,10 @@ class CharacterLanguageModel private constructor(
 
     private fun step(token: Int, previous: DoubleArray): Pair<DoubleArray, DoubleArray> {
         val h = DoubleArray(hiddenSize) { j ->
-            run { val z = bh[j] + wx[j][token] + (0 until hiddenSize).sumOf { k -> wh[j][k] * previous[k] }; if (!usesLiquidLayer) tanh(z) else { val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0))); previous[j] + 0.1 * (-previous[j] / tau[j] + gate * (equilibrium[j] - previous[j])) } }
+            run { val z = bh[j] + wx[j][token] + dotProduct(wh[j], previous); if (!usesLiquidLayer) tanh(z) else { val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0))); previous[j] + 0.1 * (-previous[j] / tau[j] + gate * (equilibrium[j] - previous[j])) } }
         }
         val logits = DoubleArray(vocab) { j ->
-            by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * h[k] }
+            by[j] + dotProduct(wy[j], h)
         }
         val maxLogit = logits.maxOrNull() ?: 0.0
         val probs = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
@@ -209,7 +215,7 @@ class CharacterLanguageModel private constructor(
                             val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val (h, p) = run {
                                 val hidden = DoubleArray(hiddenSize) { j ->
-                                    val z = bh[j] + wx[j][sequence[t - 1]] + (0 until hiddenSize).sumOf { k -> wh[j][k] * prev[k] }
+                                    val z = bh[j] + wx[j][sequence[t - 1]] + dotProduct(wh[j], prev)
                                     if (!useLiquidLayer) tanh(z) else {
                                         val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
                                         gates[t][j] = gate
@@ -217,7 +223,7 @@ class CharacterLanguageModel private constructor(
                                     }
                                 }
                                 val logits = DoubleArray(vocab) { j ->
-                                    by[j] + (0 until hiddenSize).sumOf { k -> wy[j][k] * hidden[k] }
+                                    by[j] + dotProduct(wy[j], hidden)
                                 }
                                 val mx = logits.maxOrNull() ?: 0.0
                                 val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
@@ -247,7 +253,9 @@ class CharacterLanguageModel private constructor(
                                 for (k in 0 until hiddenSize) gwy[j][k] += dlogits[j] * states[t][k]
                             }
                             val dh = DoubleArray(hiddenSize) { k ->
-                                future[k] + (0 until vocab).sumOf { j -> wy[j][k] * dlogits[j] }
+                                var outputGradient = future[k]
+                                for (j in 0 until vocab) outputGradient += wy[j][k] * dlogits[j]
+                                outputGradient
                             }
                             val previousState = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val dz = DoubleArray(hiddenSize) { k -> if (!useLiquidLayer) dh[k] * (1.0 - states[t][k] * states[t][k]) else dh[k] * 0.1 * (equilibrium[k] - previousState[k]) * gates[t][k] * (1.0 - gates[t][k]) }
@@ -263,7 +271,9 @@ class CharacterLanguageModel private constructor(
                                 gEquilibrium[k] += dh[k] * 0.1 * gates[t][k]
                             }
                             future = DoubleArray(hiddenSize) { k ->
-                                (0 until hiddenSize).sumOf { j -> wh[j][k] * dz[j] } + if (useLiquidLayer) dh[k] * (1.0 - 0.1 / tau[k] - 0.1 * gates[t][k]) else 0.0
+                                var recurrentGradient = 0.0
+                                for (j in 0 until hiddenSize) recurrentGradient += wh[j][k] * dz[j]
+                                recurrentGradient + if (useLiquidLayer) dh[k] * (1.0 - 0.1 / tau[k] - 0.1 * gates[t][k]) else 0.0
                             }
                         }
                         val scale = 1.0 / (sequence.size - 1)
