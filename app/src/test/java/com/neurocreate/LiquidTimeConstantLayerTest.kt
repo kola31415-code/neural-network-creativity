@@ -20,7 +20,7 @@ class LiquidTimeConstantLayerTest {
     @Test
     fun backpropagationProducesTrainableParameterUpdates() {
         val layer = LiquidTimeConstantLayer(inputSize = 2, units = 4, seed = 7)
-        val before = layer.parameterSnapshot().flatten().toList()
+        val before = layer.parameterSnapshot().flatMap { it.toList() }
         val result = layer.forward(doubleArrayOf(0.7, -0.2), layer.zeroState())
         layer.backward(result.cache, DoubleArray(4) { 1.0 })
         layer.applyGradients(0.05)
