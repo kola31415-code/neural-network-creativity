@@ -108,11 +108,13 @@ class CharacterLanguageModel private constructor(
             targetErrorPercent: Double,
             useLiquidLayer: Boolean = true,
             onProgress: (Int, Double, Double) -> Unit,
-            shouldStop: () -> Boolean
+            shouldStop: () -> Boolean,
+            cooldownMillis: Long = 0L
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
             require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
+            require(cooldownMillis in 0L..100L)
             val sequences = data.map { (q, a) ->
                 val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
                 ids.take(512).toIntArray()
@@ -289,6 +291,7 @@ class CharacterLanguageModel private constructor(
                     }
                     finalLoss = lossSum / count.coerceAtLeast(1)
                     finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
+                    if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                 }
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
