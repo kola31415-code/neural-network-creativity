@@ -81,7 +81,7 @@ class CharacterLanguageModel private constructor(
                 random = random
             )
             val ch = CharacterTokens.alphabet[next]
-            if (ch == '\\n' && result.isNotEmpty()) return result.toString().trim()
+            if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
             recentTokens.addLast(next)
             if (recentTokens.size > 48) recentTokens.removeFirst()
