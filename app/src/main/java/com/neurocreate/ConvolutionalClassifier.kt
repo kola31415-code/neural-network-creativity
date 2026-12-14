@@ -8,7 +8,7 @@ import kotlin.random.Random
 /**
  * One image in channel-first (CHW) layout. Pixel values must be finite and normalized to [0, 1].
  */
-data class CnnImage(val pixels: DoubleArray, val label: Int)
+data class CnnImage(val pixels: DoubleArray, val label: Int = 0)
 
 data class CnnConfig(
     val imageWidth: Int,
@@ -153,7 +153,6 @@ class ConvolutionalClassifier(val config: CnnConfig) {
                 val convGradient = Array(config.filters) { DoubleArray(convWidth * convHeight) }
                 for (feature in 0 until featureCount) {
                     val filter = feature / (poolWidth * poolHeight)
-                    val pooledPosition = feature % (poolWidth * poolHeight)
                     val convIndex = pass.maxIndices[feature]
                     val convY = convIndex / convWidth
                     val convX = convIndex % convWidth
