@@ -109,7 +109,8 @@ class CharacterLanguageModel private constructor(
             useLiquidLayer: Boolean = true,
             onProgress: (Int, Double, Double) -> Unit,
             shouldStop: () -> Boolean,
-            cooldownMillis: Long = 0L
+            cooldownMillis: Long = 0L,
+            thermalCooldownMillis: () -> Long = { 0L }
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
@@ -288,6 +289,8 @@ class CharacterLanguageModel private constructor(
                         gwy.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         grads += DoubleArray(gby.size) { i -> gby[i] * scale }
                         update(grads)
+                        val thermalPause = thermalCooldownMillis().coerceIn(0L, 100L)
+                        if (thermalPause > 0L) Thread.sleep(thermalPause)
                     }
                     finalLoss = lossSum / count.coerceAtLeast(1)
                     finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
