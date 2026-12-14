@@ -66,6 +66,7 @@ private fun CnnImageLab(directory: File) {
     var activeLabels by remember { mutableStateOf(emptyList<String>()) }
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
+    var totalEpochs by remember { mutableIntStateOf(0) }
     var loss by remember { mutableStateOf(0.0) }
     var accuracy by remember { mutableStateOf(0.0) }
     var status by remember { mutableStateOf("Добавь фотографии и укажи для каждой название класса.") }
@@ -85,8 +86,8 @@ private fun CnnImageLab(directory: File) {
     suspend fun readImage(uri: Uri): DoubleArray = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: error("Не удалось открыть фотографию.")
+        val boundsStream = resolver.openInputStream(uri) ?: error("Не удалось открыть фотографию.")
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является поддерживаемым изображением." }
         var sampleSize = 1
         while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) sampleSize *= 2
@@ -171,16 +172,23 @@ private fun CnnImageLab(directory: File) {
                     OutlinedButton(
                         onClick = {
                             val classes = samples.map { it.label }.distinct().sorted()
-                            if (classes.size < 2) {
-                                error = "Для обучения нужны минимум два разных класса."
+                            if (classes.size < 2 || classes.size > 128) {
+                                error = "Нужно от 2 до 128 разных классов."
                                 return@OutlinedButton
                             }
                             if (samples.size < classes.size * 2) {
                                 error = "Добавь хотя бы по две фотографии на каждый класс."
                                 return@OutlinedButton
                             }
+                            val workPerImage = 8L * 30 * 30 * 3 * 3 + 8L * 15 * 15 * classes.size
+                            val plannedEpochs = minOf(300, (200_000_000L / (samples.size * workPerImage)).toInt())
+                            if (plannedEpochs < 1) {
+                                error = "Набор слишком велик для безопасного запуска на телефоне."
+                                return@OutlinedButton
+                            }
                             training = true
                             progress = 0
+                            totalEpochs = plannedEpochs
                             loss = 0.0
                             accuracy = 0.0
                             error = null
@@ -198,7 +206,7 @@ private fun CnnImageLab(directory: File) {
                                         val network = ConvolutionalClassifier(config)
                                         network.train(
                                             training = snapshot.map { CnnImage(it.pixels, indices.getValue(it.label)) },
-                                            epochs = 300,
+                                            epochs = plannedEpochs,
                                             onProgress = { point ->
                                                 scope.launch {
                                                     progress = point.epoch
@@ -230,10 +238,10 @@ private fun CnnImageLab(directory: File) {
                         },
                         enabled = !training && samples.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (training) "Обучение…" else "Обучить CNN (300 эпох)") }
+                    ) { Text(if (training) "Обучение…" else "Обучить CNN (до $totalEpochs эпох)") }
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress / 300 · Loss: ${"%.5f".format(loss)} · Точность: ${"%.1f".format(accuracy)}%")
+                        Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Точность: ${"%.1f".format(accuracy)}%")
                     }
                     Text(status)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
