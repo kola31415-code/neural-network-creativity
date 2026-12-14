@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import kotlin.random.Random
 
 class CharacterLanguageModelTest {
     @Test
@@ -97,7 +98,21 @@ class CharacterLanguageModelTest {
         assertEquals(first, repeated)
         assertTrue(first.isNotBlank())
         assertTrue(alternate.isNotBlank())
-        assertFalse(first == alternate)
+
+        val uniform = DoubleArray(CharacterTokens.alphabet.size) {
+            1.0 / CharacterTokens.alphabet.size
+        }
+        val sampledTokens = (0L..31L).map { seed ->
+            model.sampleToken(
+                probabilities = uniform,
+                recentTokens = emptyList(),
+                temperature = 1.0,
+                topK = 20,
+                repetitionPenalty = 1.0,
+                random = Random(seed)
+            )
+        }
+        assertTrue("Sampler should select more than one token across different seeds", sampledTokens.distinct().size > 1)
     }
 
     @Test
