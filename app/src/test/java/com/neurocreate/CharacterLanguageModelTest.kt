@@ -26,6 +26,7 @@ class CharacterLanguageModelTest {
             assertEquals(1, listed.size)
             assertEquals("Тестовая сеть", listed.first().name)
             val loaded = store.load(saved.fileName)
+            assertTrue(loaded.model.usesLiquidLayer)
             assertFalse(loaded.model.generate("привет", 12).contains("\u0000"))
             store.delete(saved.fileName)
             assertTrue(store.list().isEmpty())
@@ -51,4 +52,26 @@ class CharacterLanguageModelTest {
             assertTrue(model.history.last().errorPercent in 0.0..100.0)
         }
     }
+    @Test
+    fun legacyTanhModeCanStillBeTrainedAndSaved() {
+        val dir = Files.createTempDirectory("neuro-rnn-test").toFile()
+        try {
+            val model = CharacterLanguageModel.train(
+                data = listOf("а" to "б"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                useLiquidLayer = false,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+            assertFalse(model.usesLiquidLayer)
+            val saved = CharacterModelStore(dir).save("Tanh", model)
+            assertFalse(CharacterModelStore(dir).load(saved.fileName).model.usesLiquidLayer)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }
