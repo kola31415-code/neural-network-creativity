@@ -24,7 +24,7 @@ class LiquidTimeConstantLayerTest {
         val result = layer.forward(doubleArrayOf(0.7, -0.2), layer.zeroState())
         layer.backward(result.cache, DoubleArray(4) { 1.0 })
         layer.applyGradients(0.05)
-        val after = layer.parameterSnapshot().flatten().toList()
+        val after = layer.parameterSnapshot().flatMap { it.asList() }
         assertEquals(before.size, after.size)
         assertTrue(before.indices.any { kotlin.math.abs(before[it] - after[it]) > 1e-12 })
     }
