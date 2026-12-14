@@ -154,8 +154,6 @@ class ConvolutionalClassifier(val config: CnnConfig) {
                 for (feature in 0 until featureCount) {
                     val filter = feature / (poolWidth * poolHeight)
                     val pooledPosition = feature % (poolWidth * poolHeight)
-                    val pooledY = pooledPosition / poolWidth
-                    val pooledX = pooledPosition % poolWidth
                     val convIndex = pass.maxIndices[feature]
                     val convY = convIndex / convWidth
                     val convX = convIndex % convWidth
