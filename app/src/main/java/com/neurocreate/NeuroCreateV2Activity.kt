@@ -47,6 +47,7 @@ private fun ChatFirstApp(directory: String) {
     var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
     val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
+    var useLiquidLayer by remember { mutableStateOf(true) }
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
@@ -104,7 +105,14 @@ private fun ChatFirstApp(directory: String) {
                     }
                     OutlinedTextField(rateText, { rateText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) }, label = { Text("Скорость обучения") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     EnumDropdownV2("Алгоритм градиентного спуска", optimizer, Optimizer.entries) { optimizer = it }
-                    Text("RNN: скрытое состояние переносит информацию через всю последовательность символов. Это не таблица переходов и не окно из двух символов.")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Жидкий рекуррентный слой (LTC)", style = MaterialTheme.typography.titleMedium)
+                            Text("Обучаемые временные постоянные и динамическое состояние.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = useLiquidLayer, onCheckedChange = { useLiquidLayer = it })
+                    }
+                    Text(if (useLiquidLayer) "LTC включён: градиенты проходят через время, tau и равновесное состояние обучаются вместе с весами." else "Используется обычный tanh-RNN.")
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть конструктор сети по слоям (MLP)")
                     }
@@ -125,7 +133,7 @@ private fun ChatFirstApp(directory: String) {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
                                     CharacterLanguageModel.train(
-                                        data, neuronCount!!, learningRate!!, optimizer, target!!,
+                                        data, neuronCount!!, learningRate!!, optimizer, target!!, useLiquidLayer = useLiquidLayer,
                                         onProgress = { e, l, errorRate ->
                                             scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                         },
@@ -185,7 +193,7 @@ private fun ChatFirstApp(directory: String) {
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(model.name, style = MaterialTheme.typography.titleMedium)
-                                Text("Символьная сеть · ${model.tokenCount} токенов", color = Color.LightGray)
+                                Text("${if (model.model.usesLiquidLayer) "Символьная сеть · LTC" else "Символьная сеть · tanh-RNN"} · ${model.tokenCount} токенов", color = Color.LightGray)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
