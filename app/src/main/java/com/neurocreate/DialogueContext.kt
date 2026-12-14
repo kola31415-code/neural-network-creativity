@@ -13,17 +13,17 @@ internal object DialogueContext {
         val recent = history
             .filter { it.second.isNotBlank() }
             .takeLast(MAX_HISTORY_TURNS)
-        val transcript = StringBuilder()
+        val selected = mutableListOf<String>()
         var remaining = MAX_HISTORY_CHARS
-        for ((isUser, rawText) in recent) {
+        for ((isUser, rawText) in recent.asReversed()) {
             if (remaining <= 0) break
             val role = if (isUser) "Пользователь" else "Нейросеть"
             val text = rawText.trim().take(remaining)
             if (text.isEmpty()) continue
-            if (transcript.isNotEmpty()) transcript.append('\n')
-            transcript.append(role).append(": ").append(text)
+            selected += "$role: $text"
             remaining -= text.length
         }
+        val transcript = selected.asReversed().joinToString("\n")
         val current = currentMessage.trim().take(MAX_CURRENT_CHARS)
         return buildString {
             if (transcript.isNotEmpty()) {
