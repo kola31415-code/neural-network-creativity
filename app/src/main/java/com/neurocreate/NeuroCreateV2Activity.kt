@@ -48,6 +48,7 @@ private fun ChatFirstApp(directory: String) {
     val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
     var useLiquidLayer by remember { mutableStateOf(true) }
+    var economyMode by remember { mutableStateOf(true) }
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
@@ -113,6 +114,13 @@ private fun ChatFirstApp(directory: String) {
                         Switch(checked = useLiquidLayer, onCheckedChange = { useLiquidLayer = it })
                     }
                     Text(if (useLiquidLayer) "LTC включён: градиенты проходят через время, tau и равновесное состояние обучаются вместе с весами." else "Используется обычный tanh-RNN.")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Экономный режим", style = MaterialTheme.typography.titleMedium)
+                            Text("Небольшие паузы между эпохами и низкий приоритет CPU. Обучение медленнее, нагрузка мягче.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = economyMode, onCheckedChange = { economyMode = it })
+                    }
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть конструктор сети по слоям (MLP)")
                     }
@@ -132,13 +140,21 @@ private fun ChatFirstApp(directory: String) {
                         scope.launch {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
-                                    CharacterLanguageModel.train(
-                                        data, neuronCount!!, learningRate!!, optimizer, target!!, useLiquidLayer = useLiquidLayer,
-                                        onProgress = { e, l, errorRate ->
-                                            scope.launch { progress = e; loss = l; errorPercent = errorRate }
-                                        },
-                                        shouldStop = { stopSignal.get() }
-                                    )
+                                    val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+                                    if (economyMode) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                    try {
+                                        CharacterLanguageModel.train(
+                                            data, neuronCount!!, learningRate!!, optimizer, target!!,
+                                            useLiquidLayer = useLiquidLayer,
+                                            onProgress = { e, l, errorRate ->
+                                                scope.launch { progress = e; loss = l; errorPercent = errorRate }
+                                            },
+                                            shouldStop = { stopSignal.get() },
+                                            cooldownMillis = if (economyMode) 8L else 0L
+                                        )
+                                    } finally {
+                                        android.os.Process.setThreadPriority(oldPriority)
+                                    }
                                 }
                                 val saved = withContext(Dispatchers.IO) { store.save(name, trained) }
                                 active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
