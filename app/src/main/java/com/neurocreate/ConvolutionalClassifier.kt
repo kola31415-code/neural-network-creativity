@@ -44,7 +44,8 @@ data class CnnTrainingPoint(
  * Input layout is CHW; callers should resize/normalize images before constructing CnnImage.
  * This intentionally has no network or native-runtime dependency.
  */
-class ConvolutionalClassifier(val config: CnnConfig) {
+class ConvolutionalClassifier(config: CnnConfig) {
+    val config: CnnConfig = validateConfig(config)
     private val convWidth = config.imageWidth - config.kernelSize + 1
     private val convHeight = config.imageHeight - config.kernelSize + 1
     private val poolWidth = convWidth / config.poolSize
@@ -66,16 +67,6 @@ class ConvolutionalClassifier(val config: CnnConfig) {
     )
 
     init {
-        require(config.imageWidth in 8..256 && config.imageHeight in 8..256)
-        require(config.inputChannels in 1..4)
-        require(config.filters in 1..32)
-        require(config.kernelSize in 1..7 && config.kernelSize <= minOf(config.imageWidth, config.imageHeight))
-        require(config.poolSize in 2..4)
-        require(config.classes in 2..128)
-        require(config.learningRate.isFinite() && config.learningRate in 1e-5..0.2)
-        require(poolWidth >= 1 && poolHeight >= 1)
-        require(config.imageWidth.toLong() * config.imageHeight * config.inputChannels <= 262_144L)
-
         val convolutionParameters = config.filters.toLong() *
             (config.inputChannels.toLong() * config.kernelSize * config.kernelSize + 1L)
         val denseParameters = config.classes.toLong() * featureCount + config.classes
@@ -166,6 +157,12 @@ class ConvolutionalClassifier(val config: CnnConfig) {
                 config.kernelSize * config.kernelSize + featureCount.toLong() * config.classes)
         require(estimatedWork <= MAX_TRAINING_WORK) {
             "Слишком большой объём вычислений для одного запуска. Уменьши размер набора, эпохи или сеть."
+        }
+        val validationWork = validation.size.toLong() *
+            (config.filters.toLong() * convWidth * convHeight * config.inputChannels *
+                config.kernelSize * config.kernelSize + featureCount.toLong() * config.classes)
+        require(validationWork <= MAX_VALIDATION_WORK) {
+            "Проверочная выборка слишком велика для выбранной архитектуры."
         }
 
         val history = mutableListOf<CnnTrainingPoint>()
@@ -323,6 +320,21 @@ class ConvolutionalClassifier(val config: CnnConfig) {
         private const val FORMAT_VERSION = 1
         private const val MAX_MODEL_FILE_SIZE = 32L * 1024 * 1024
         private const val MAX_PARAMETERS = 1_000_000L
+        private const val MAX_VALIDATION_WORK = 100_000_000L
+
+        private fun validateConfig(config: CnnConfig): CnnConfig {
+            require(config.imageWidth in 8..256 && config.imageHeight in 8..256)
+            require(config.inputChannels in 1..4)
+            require(config.filters in 1..32)
+            require(config.kernelSize in 1..7 && config.kernelSize <= minOf(config.imageWidth, config.imageHeight))
+            require(config.poolSize in 2..4)
+            require(config.classes in 2..128)
+            require(config.learningRate.isFinite() && config.learningRate in 1e-5..0.2)
+            require(config.imageWidth.toLong() * config.imageHeight * config.inputChannels <= 262_144L)
+            require((config.imageWidth - config.kernelSize + 1) / config.poolSize >= 1)
+            require((config.imageHeight - config.kernelSize + 1) / config.poolSize >= 1)
+            return config
+        }
         private const val MAX_TRAINING_IMAGES = 2_000
         private const val MAX_VALIDATION_IMAGES = 5_000
         private const val MAX_EPOCHS = 20_000
