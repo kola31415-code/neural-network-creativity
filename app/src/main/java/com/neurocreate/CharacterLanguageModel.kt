@@ -91,7 +91,7 @@ class CharacterLanguageModel private constructor(
         return result.toString().trim()
     }
 
-    private fun sampleToken(
+    internal fun sampleToken(
         probabilities: DoubleArray,
         recentTokens: Collection<Int>,
         temperature: Double,
