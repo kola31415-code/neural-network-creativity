@@ -6,7 +6,7 @@ package com.neurocreate
  */
 internal object DialogueContext {
     private const val MAX_HISTORY_TURNS = 6
-    private const val MAX_HISTORY_CHARS = 1_000
+    private const val MAX_HISTORY_CHARS = 900
     private const val MAX_CURRENT_CHARS = 1_000
 
     fun build(history: List<Pair<Boolean, String>>, currentMessage: String): String {
