@@ -74,37 +74,45 @@ class CharacterLanguageModel private constructor(
     }
 
     internal fun save(file: File) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        DataOutputStream(temp.outputStream().buffered()).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(hiddenSize)
-            out.writeInt(optimizer.ordinal)
-            out.writeDouble(learningRate)
-            fun writeMatrix(matrix: Array<DoubleArray>) {
-                out.writeInt(matrix.size)
-                out.writeInt(matrix.firstOrNull()?.size ?: 0)
-                matrix.forEach { row -> row.forEach(out::writeDouble) }
-            }
-            writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
-            out.writeBoolean(usesLiquidLayer); tau.forEach(out::writeDouble); equilibrium.forEach(out::writeDouble)
-            writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
-            out.writeInt(history.size)
-            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
-        }
+        val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
+        if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
+        require(parent.isDirectory) { "Папка моделей недоступна." }
+        val temp = File.createTempFile("neuro-model-", ".tmp", parent)
         try {
-            java.nio.file.Files.move(
-                temp.toPath(),
-                file.toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING
-            )
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            // Do not delete the previous model before the replacement is ready.
-            java.nio.file.Files.move(
-                temp.toPath(),
-                file.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING
-            )
+            DataOutputStream(temp.outputStream().buffered()).use { out ->
+                out.writeInt(MAGIC)
+                out.writeInt(hiddenSize)
+                out.writeInt(optimizer.ordinal)
+                out.writeDouble(learningRate)
+                fun writeMatrix(matrix: Array<DoubleArray>) {
+                    out.writeInt(matrix.size)
+                    out.writeInt(matrix.firstOrNull()?.size ?: 0)
+                    matrix.forEach { row -> row.forEach(out::writeDouble) }
+                }
+                writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+                out.writeBoolean(usesLiquidLayer); tau.forEach(out::writeDouble); equilibrium.forEach(out::writeDouble)
+                writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
+                out.writeInt(history.size)
+                history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+            }
+            require(temp.length() in 64..MAX_FILE_SIZE) { "Файл модели имеет недопустимый размер." }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                // Preserve the previous file until the complete replacement is ready.
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 
