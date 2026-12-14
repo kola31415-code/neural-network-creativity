@@ -157,6 +157,9 @@ private fun ChatFirstApp(directory: String) {
                         }
                         Switch(checked = economyMode, onCheckedChange = { economyMode = it })
                     }
+                    OutlinedButton(onClick = { context.startActivity(Intent(context, CnnImageLabActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Открыть CNN-лабораторию изображений")
+                    }
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть конструктор сети по слоям (MLP)")
                     }
