@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import kotlin.random.Random
 
 class CharacterLanguageModelTest {
     @Test
@@ -76,6 +77,57 @@ class CharacterLanguageModelTest {
             assertEquals(1, restored.model.history.last().epoch)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun generationIsReproducibleWithSeedAndCanVaryAcrossSeeds() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте", "как дела" to "всё хорошо"),
+            hiddenSize = 16,
+            learningRate = 0.01,
+            optimizer = Optimizer.ADAM,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val first = model.generate("привет", 80, temperature = 1.0, topK = 20, seed = 11L)
+        val repeated = model.generate("привет", 80, temperature = 1.0, topK = 20, seed = 11L)
+        val alternate = model.generate("привет", 80, temperature = 1.0, topK = 20, seed = 29L)
+
+        assertEquals(first, repeated)
+        assertTrue(first.isNotBlank())
+        assertTrue(alternate.isNotBlank())
+
+        val uniform = DoubleArray(CharacterTokens.alphabet.size) {
+            1.0 / CharacterTokens.alphabet.size
+        }
+        val sampledTokens = (0L..31L).map { seed ->
+            model.sampleToken(
+                probabilities = uniform,
+                recentTokens = emptyList(),
+                temperature = 1.0,
+                topK = 20,
+                repetitionPenalty = 1.0,
+                random = Random(seed)
+            )
+        }
+        assertTrue("Sampler should select more than one token across different seeds", sampledTokens.distinct().size > 1)
+    }
+
+    @Test
+    fun generationRejectsUnsafeSamplingSettings() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("а" to "б"),
+            hiddenSize = 8,
+            learningRate = 0.01,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            model.generate("а", 20, temperature = 0.0)
         }
     }
 

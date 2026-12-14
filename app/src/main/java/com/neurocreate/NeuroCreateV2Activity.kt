@@ -61,6 +61,9 @@ private fun ChatFirstApp(directory: String) {
     var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
     var generating by remember { mutableStateOf(false) }
+    var showGenerationSettings by remember { mutableStateOf(false) }
+    var temperature by remember { mutableFloatStateOf(0.85f) }
+    var topK by remember { mutableIntStateOf(16) }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
         background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
@@ -153,6 +156,32 @@ private fun ChatFirstApp(directory: String) {
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text("Чат с обученной нейросетью", style = MaterialTheme.typography.headlineSmall)
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFF54D6C7))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { showGenerationSettings = !showGenerationSettings }) {
+                            Text(if (showGenerationSettings) "Скрыть параметры" else "Параметры генерации")
+                        }
+                        TextButton(onClick = {
+                            messages = listOf(ChatLine(false, "Новый диалог с моделью «${active?.name ?: "нейросеть"}»."))
+                        }, enabled = !generating) { Text("Новый диалог") }
+                    }
+                    if (showGenerationSettings) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Разнообразие: ${"%.2f".format(temperature)}")
+                            Slider(
+                                value = temperature,
+                                onValueChange = { temperature = it },
+                                valueRange = 0.2f..1.5f
+                            )
+                            Text("Вариантов следующего символа: $topK")
+                            Slider(
+                                value = topK.toFloat(),
+                                onValueChange = { topK = it.toInt().coerceIn(1, 32) },
+                                valueRange = 1f..32f,
+                                steps = 30
+                            )
+                            Text("Больше разнообразия может сделать ответы менее связными. Настройки не меняют веса модели.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(messages) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.user) Arrangement.End else Arrangement.Start) {
@@ -166,12 +195,31 @@ private fun ChatFirstApp(directory: String) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         OutlinedTextField(chatInput, { chatInput = it.take(2000) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
                         Button(enabled = active != null && chatInput.isNotBlank() && !generating, onClick = {
-                            val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
+                            val text = chatInput.trim()
+                            chatInput = ""
+                            val previousTurns = messages.drop(1).map { it.user to it.text }
+                            val contextualPrompt = DialogueContext.build(previousTurns, text)
+                            messages = messages + ChatLine(true, text)
+                            generating = true
                             val model = active!!.model
+                            val selectedTemperature = temperature.toDouble()
+                            val selectedTopK = topK
                             scope.launch {
-                                val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
-                                messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
-                                generating = false
+                                try {
+                                    val response = withContext(Dispatchers.Default) {
+                                        model.generate(
+                                            contextualPrompt,
+                                            160,
+                                            temperature = selectedTemperature,
+                                            topK = selectedTopK
+                                        )
+                                    }
+                                    messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
+                                } catch (e: Exception) {
+                                    messages = messages + ChatLine(false, "Ошибка генерации: ${e.message ?: "неизвестная ошибка"}")
+                                } finally {
+                                    generating = false
+                                }
                             }
                         }) { Text("Отправить") }
                     }

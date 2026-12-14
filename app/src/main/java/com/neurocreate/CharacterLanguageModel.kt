@@ -46,43 +46,119 @@ class CharacterLanguageModel private constructor(
         return h to DoubleArray(vocab) { probs[it] / total }
     }
 
-    fun generate(prompt: String, maxChars: Int): String {
+    /**
+     * Generates a response by sampling from the model distribution.
+     * Temperature/top-K make repeated prompts capable of producing different continuations.
+     * A seed can be supplied by tests or callers that need reproducible output.
+     */
+    fun generate(
+        prompt: String,
+        maxChars: Int,
+        temperature: Double = 0.85,
+        topK: Int = 16,
+        repetitionPenalty: Double = 1.12,
+        seed: Long? = null
+    ): String {
+        require(temperature.isFinite() && temperature in 0.1..2.0)
+        require(topK in 1..vocab)
+        require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
         val prefix = CharacterTokens.encode("вопрос: $prompt\nответ:")
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
         var lastToken = prefix.last()
         val result = StringBuilder()
+        val recentTokens = ArrayDeque<Int>()
+        val random = seed?.let { Random(it) } ?: Random.Default
+
         repeat(maxChars.coerceIn(1, 500)) {
             val (nextState, probabilities) = step(lastToken, state)
-            val next = probabilities.indices.maxByOrNull { probabilities[it] } ?: return@repeat
+            val next = sampleToken(
+                probabilities = probabilities,
+                recentTokens = recentTokens,
+                temperature = temperature,
+                topK = topK,
+                repetitionPenalty = repetitionPenalty,
+                random = random
+            )
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
+            recentTokens.addLast(next)
+            if (recentTokens.size > 48) recentTokens.removeFirst()
             state = nextState
             lastToken = next
         }
         return result.toString().trim()
     }
 
-    internal fun save(file: File) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        DataOutputStream(temp.outputStream().buffered()).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(hiddenSize)
-            out.writeInt(optimizer.ordinal)
-            out.writeDouble(learningRate)
-            fun writeMatrix(matrix: Array<DoubleArray>) {
-                out.writeInt(matrix.size)
-                out.writeInt(matrix.firstOrNull()?.size ?: 0)
-                matrix.forEach { row -> row.forEach(out::writeDouble) }
-            }
-            writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
-            writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
-            out.writeInt(history.size)
-            history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+    internal fun sampleToken(
+        probabilities: DoubleArray,
+        recentTokens: Collection<Int>,
+        temperature: Double,
+        topK: Int,
+        repetitionPenalty: Double,
+        random: Random
+    ): Int {
+        val recent = recentTokens.toSet()
+        val candidates = probabilities.indices
+            .filter { probabilities[it] > 0.0 }
+            .sortedByDescending { probabilities[it] }
+            .take(topK)
+        val adjusted = candidates.map { token ->
+            var logit = ln(probabilities[token].coerceAtLeast(1e-12)) / temperature
+            if (token in recent) logit -= ln(repetitionPenalty)
+            token to logit
         }
-        if (file.exists() && !file.delete()) error("Не удалось обновить файл модели.")
-        if (!temp.renameTo(file)) error("Не удалось сохранить модель.")
+        val maxLogit = adjusted.maxOfOrNull { it.second } ?: return 0
+        val weights = adjusted.map { exp((it.second - maxLogit).coerceIn(-60.0, 0.0)) }
+        val total = weights.sum().coerceAtLeast(1e-300)
+        var choice = random.nextDouble() * total
+        for (index in adjusted.indices) {
+            choice -= weights[index]
+            if (choice <= 0.0) return adjusted[index].first
+        }
+        return adjusted.lastOrNull()?.first ?: 0
+    }
+
+    internal fun save(file: File) {
+        val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
+        if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
+        val temp = File.createTempFile(file.name + ".", ".tmp", parent)
+        try {
+            java.io.FileOutputStream(temp).use { stream ->
+                DataOutputStream(stream.buffered()).use { out ->
+                    out.writeInt(MAGIC)
+                    out.writeInt(hiddenSize)
+                    out.writeInt(optimizer.ordinal)
+                    out.writeDouble(learningRate)
+                    fun writeMatrix(matrix: Array<DoubleArray>) {
+                        out.writeInt(matrix.size)
+                        out.writeInt(matrix.firstOrNull()?.size ?: 0)
+                        matrix.forEach { row -> row.forEach(out::writeDouble) }
+                    }
+                    writeMatrix(wx); writeMatrix(wh); out.writeInt(bh.size); bh.forEach(out::writeDouble)
+                    writeMatrix(wy); out.writeInt(by.size); by.forEach(out::writeDouble)
+                    out.writeInt(history.size)
+                    history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
+                    out.flush()
+                    stream.fd.sync()
+                }
+            }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
     }
 
     companion object {
