@@ -86,14 +86,14 @@ private fun CnnImageLab(directory: File) {
     suspend fun readImage(uri: Uri): DoubleArray = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = resolver.openInputStream(uri) ?: error("Не удалось открыть фотографию.")
+        val boundsStream = resolver.openInputStream(uri) ?: kotlin.error("Не удалось открыть фотографию.")
         boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является поддерживаемым изображением." }
         var sampleSize = 1
         while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) sampleSize *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-            ?: error("Не удалось декодировать фотографию.")
+            ?: kotlin.error("Не удалось декодировать фотографию.")
         val scaled = Bitmap.createScaledBitmap(decoded, 32, 32, true)
         if (scaled !== decoded) decoded.recycle()
         try {
@@ -130,7 +130,7 @@ private fun CnnImageLab(directory: File) {
         if (uri != null) {
             scope.launch {
                 try {
-                    val model = activeModel ?: error("Сначала загрузи или обучи модель.")
+                    val model = activeModel ?: kotlin.error("Сначала загрузи или обучи модель.")
                     val pixels = readImage(uri)
                     val predicted = withContext(Dispatchers.Default) { model.predict(CnnImage(pixels)) }
                     status = "Результат: ${activeLabels.getOrNull(predicted) ?: "Класс $predicted"} (класс ${predicted + 1})."
