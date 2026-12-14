@@ -93,8 +93,10 @@ class ConvolutionalClassifier(val config: CnnConfig) {
         return forward(image.pixels).probabilities.copyOf()
     }
 
-    fun predict(image: CnnImage): Int =
-        probabilities(image).indices.maxByOrNull { probabilities(image)[it] } ?: 0
+    fun predict(image: CnnImage): Int {
+        val output = probabilities(image)
+        return output.indices.maxByOrNull { output[it] } ?: 0
+    }
 
     fun train(
         training: List<CnnImage>,
@@ -121,6 +123,7 @@ class ConvolutionalClassifier(val config: CnnConfig) {
             if (shouldStop()) break
             var lossSum = 0.0
             var correct = 0
+            var processed = 0
             val shuffled = order.shuffled(random)
             for (index in shuffled) {
                 if (shouldStop()) break
@@ -132,12 +135,18 @@ class ConvolutionalClassifier(val config: CnnConfig) {
 
                 val denseGradient = DoubleArray(config.classes) { pass.probabilities[it] - if (it == target) 1.0 else 0.0 }
                 val pooledGradient = DoubleArray(featureCount)
+                // Backpropagate through the classifier using the pre-update weights.
+                for (classIndex in 0 until config.classes) {
+                    val delta = denseGradient[classIndex]
+                    for (feature in 0 until featureCount) {
+                        pooledGradient[feature] += denseWeights[classIndex][feature] * delta
+                    }
+                }
                 for (classIndex in 0 until config.classes) {
                     val delta = denseGradient[classIndex]
                     denseBias[classIndex] -= config.learningRate * delta
                     for (feature in 0 until featureCount) {
                         denseWeights[classIndex][feature] -= config.learningRate * delta * pass.pooled[feature]
-                        pooledGradient[feature] += denseWeights[classIndex][feature] * delta
                     }
                 }
 
@@ -172,16 +181,18 @@ class ConvolutionalClassifier(val config: CnnConfig) {
                         }
                     }
                 }
+                processed++
             }
 
-            val accuracy = 100.0 * correct / training.size
+            if (processed == 0) break
+            val accuracy = 100.0 * correct / processed
             val validationCorrect = validation.count { sample ->
                 val output = forward(sample.pixels).probabilities
                 output.indices.maxByOrNull { output[it] } == sample.label
             }
             val point = CnnTrainingPoint(
                 epoch = epoch,
-                loss = lossSum / training.size,
+                loss = lossSum / processed,
                 accuracyPercent = accuracy,
                 validationAccuracyPercent = 100.0 * validationCorrect / validation.size
             )
