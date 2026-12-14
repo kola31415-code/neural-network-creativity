@@ -91,8 +91,21 @@ class CharacterLanguageModel private constructor(
             out.writeInt(history.size)
             history.forEach { out.writeInt(it.epoch); out.writeDouble(it.loss); out.writeDouble(it.errorPercent) }
         }
-        if (file.exists() && !file.delete()) error("Не удалось обновить файл модели.")
-        if (!temp.renameTo(file)) error("Не удалось сохранить модель.")
+        try {
+            java.nio.file.Files.move(
+                temp.toPath(),
+                file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            // Do not delete the previous model before the replacement is ready.
+            java.nio.file.Files.move(
+                temp.toPath(),
+                file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        }
     }
 
     companion object {
