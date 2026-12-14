@@ -2,7 +2,7 @@ name: Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feature/cnn-gallery-training-ui ]
   pull_request:
     branches: [ main, master, feature/cnn-image-classifier-core ]
 permissions:
