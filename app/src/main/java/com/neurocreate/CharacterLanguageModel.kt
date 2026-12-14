@@ -120,7 +120,7 @@ class CharacterLanguageModel private constructor(
             val wh = Array(hiddenSize) { DoubleArray(hiddenSize) { random.nextDouble(-0.04, 0.04) } }
             val bh = DoubleArray(hiddenSize)
             val tau = DoubleArray(hiddenSize) { 1.0 }
-            val equilibrium = DoubleArray(hiddenSize)
+            val equilibrium = DoubleArray(hiddenSize) { random.nextDouble(-0.1, 0.1) }
             val wy = Array(vocab) { DoubleArray(hiddenSize) { random.nextDouble(-0.08, 0.08) } }
             val by = DoubleArray(vocab)
             val params = mutableListOf<DoubleArray>()
