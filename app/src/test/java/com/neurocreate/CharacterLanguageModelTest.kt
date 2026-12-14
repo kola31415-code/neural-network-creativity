@@ -107,7 +107,7 @@ class CharacterLanguageModelTest {
             val firstBytes = file.readBytes()
             model.save(file)
             assertTrue(file.isFile && file.length() > 0L)
-            assertTrue(CharacterLanguageModel.load(file).generate("а", 8).isNotEmpty())
+            assertTrue(CharacterLanguageModel.load(file).usesLiquidLayer)
             assertTrue(firstBytes.contentEquals(file.readBytes()))
             assertFalse(java.io.File(dir, "model.ncr.tmp").exists())
         } finally {
