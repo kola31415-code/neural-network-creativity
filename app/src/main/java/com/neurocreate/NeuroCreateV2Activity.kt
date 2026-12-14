@@ -2,6 +2,10 @@ package com.neurocreate
 
 import android.os.Bundle
 import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -18,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 class NeuroCreateV2Activity : ComponentActivity() {
@@ -49,6 +54,20 @@ private fun ChatFirstApp(directory: String) {
     var hidden by remember { mutableStateOf("32") }
     var useLiquidLayer by remember { mutableStateOf(true) }
     var economyMode by remember { mutableStateOf(true) }
+    val thermalStatus = remember { mutableIntStateOf(-1) }
+    DisposableEffect(context) {
+        val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? PowerManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+            thermalStatus.intValue = powerManager.currentThermalStatus
+            val mainExecutor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
+            val listener = PowerManager.OnThermalStatusChangedListener { status -> thermalStatus.intValue = status }
+            powerManager.addThermalStatusListener(mainExecutor, listener)
+            onDispose { powerManager.removeThermalStatusListener(listener) }
+        } else {
+            thermalStatus.intValue = -1
+            onDispose { }
+        }
+    }
     var training by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
@@ -117,7 +136,17 @@ private fun ChatFirstApp(directory: String) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Экономный режим", style = MaterialTheme.typography.titleMedium)
-                            Text("Небольшие паузы между эпохами и низкий приоритет CPU. Обучение медленнее, нагрузка мягче.", style = MaterialTheme.typography.bodySmall)
+                            Text("Низкий приоритет CPU и паузы при повышении температуры. Обучение медленнее, нагрузка мягче.", style = MaterialTheme.typography.bodySmall)
+                            Text("Тепловой статус: " + when (thermalStatus.intValue) {
+                                PowerManager.THERMAL_STATUS_NONE -> "нормальный"
+                                PowerManager.THERMAL_STATUS_LIGHT -> "лёгкий нагрев"
+                                PowerManager.THERMAL_STATUS_MODERATE -> "умеренный нагрев"
+                                PowerManager.THERMAL_STATUS_SEVERE -> "сильный нагрев"
+                                PowerManager.THERMAL_STATUS_CRITICAL -> "критический"
+                                PowerManager.THERMAL_STATUS_EMERGENCY -> "аварийный"
+                                PowerManager.THERMAL_STATUS_SHUTDOWN -> "защита отключения"
+                                else -> "недоступен на этом Android"
+                            }, style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(checked = economyMode, onCheckedChange = { economyMode = it })
                     }
@@ -150,7 +179,17 @@ private fun ChatFirstApp(directory: String) {
                                                 scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                             },
                                             shouldStop = { stopSignal.get() },
-                                            cooldownMillis = if (economyMode) 8L else 0L
+                                            cooldownMillis = if (economyMode) 8L else 0L,
+                                            thermalCooldownMillis = {
+                                                when (thermalStatus.intValue) {
+                                                    PowerManager.THERMAL_STATUS_MODERATE -> 12L
+                                                    PowerManager.THERMAL_STATUS_SEVERE -> 30L
+                                                    PowerManager.THERMAL_STATUS_CRITICAL -> 60L
+                                                    PowerManager.THERMAL_STATUS_EMERGENCY,
+                                                    PowerManager.THERMAL_STATUS_SHUTDOWN -> 100L
+                                                    else -> 0L
+                                                }
+                                            }
                                         )
                                     } finally {
                                         android.os.Process.setThreadPriority(oldPriority)
