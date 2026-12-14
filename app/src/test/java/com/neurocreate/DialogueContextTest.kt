@@ -6,10 +6,12 @@ import org.junit.Test
 
 class DialogueContextTest {
     @Test
-    fun includesRecentTurnsAndCurrentMessageInOrder() {
+    fun includesOnlyRecentTurnsAndCurrentMessageInOrder() {
         val history = listOf(
             true to "старое сообщение",
             false to "старый ответ",
+            true to "ещё более старый вопрос",
+            false to "ещё более старый ответ",
             true to "Как меня зовут?",
             false to "Ты пока не называл имя."
         )
@@ -17,6 +19,7 @@ class DialogueContextTest {
         val prompt = DialogueContext.build(history, "Меня зовут Геоан.")
 
         assertFalse(prompt.contains("старое сообщение"))
+        assertFalse(prompt.contains("ещё более старый вопрос"))
         assertTrue(prompt.contains("Как меня зовут?"))
         assertTrue(prompt.contains("Ты пока не называл имя."))
         assertTrue(prompt.contains("Текущий запрос пользователя: Меня зовут Геоан."))
