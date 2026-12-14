@@ -74,4 +74,23 @@ class CharacterLanguageModelTest {
         }
     }
 
+    @Test
+    fun thermalThrottleCallbackIsCheckedDuringTraining() {
+        var thermalChecks = 0
+        CharacterLanguageModel.train(
+            data = listOf("а" to "б"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false },
+            thermalCooldownMillis = {
+                thermalChecks++
+                0L
+            }
+        )
+        assertTrue(thermalChecks > 0)
+    }
+
 }
