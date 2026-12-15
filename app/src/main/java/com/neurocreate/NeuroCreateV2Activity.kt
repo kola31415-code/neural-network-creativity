@@ -221,7 +221,6 @@ private fun ChatFirstApp(directory: String) {
                     Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
-                    Text("Чат с обученной нейросетью", style = MaterialTheme.typography.headlineSmall)
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFF54D6C7))
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(messages) { line ->
@@ -235,17 +234,20 @@ private fun ChatFirstApp(directory: String) {
                     if (generating) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         OutlinedTextField(chatInput, { chatInput = it.take(2000) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
-                        Button(enabled = active != null && chatInput.isNotBlank() && !generating, onClick = {
-                            val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
-                            val model = active!!.model
-                            scope.launch {
-                                val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
-                                messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
-                                generating = false
-                            }
-                        }) { Text("Отправить") }
+                        IconButton(
+                            enabled = active != null && chatInput.isNotBlank() && !generating,
+                            onClick = {
+                                val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
+                                val model = active!!.model
+                                scope.launch {
+                                    val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
+                                    messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
+                                    generating = false
+                                }
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) { Text("➤") }
                     }
-                    Text("Рекуррентная символьная сеть обучается переносить скрытое состояние по последовательности. Качество зависит от объёма и разнообразия примеров.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 }
                 2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
