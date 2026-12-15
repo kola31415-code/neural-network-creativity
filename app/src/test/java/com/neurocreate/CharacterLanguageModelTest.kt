@@ -2,6 +2,7 @@ package com.neurocreate
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -115,6 +116,30 @@ class CharacterLanguageModelTest {
             }
             assertEquals("must remain untouched", outside.readText())
             outside.delete()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun modelLoaderRejectsTrailingPayload() {
+        val dir = Files.createTempDirectory("neuro-model-trailing-test").toFile()
+        try {
+            val model = CharacterLanguageModel.train(
+                data = listOf("а" to "б"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+            val file = dir.resolve("model.ncr")
+            model.save(file)
+            file.appendBytes(byteArrayOf(0x41, 0x42))
+            assertThrows(IllegalArgumentException::class.java) {
+                CharacterLanguageModel.load(file)
+            }
         } finally {
             dir.deleteRecursively()
         }
