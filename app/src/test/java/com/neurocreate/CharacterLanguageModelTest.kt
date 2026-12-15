@@ -93,4 +93,43 @@ class CharacterLanguageModelTest {
         assertTrue(thermalChecks > 0)
     }
 
+
+    @Test
+    fun modelStoreRejectsPathTraversal() {
+        val dir = Files.createTempDirectory("neuro-model-path-test").toFile()
+        try {
+            val store = CharacterModelStore(dir)
+            val outside = dir.parentFile.resolve("outside-neuro-model-test.ncr")
+            outside.writeText("must remain untouched")
+            try {
+                store.load("../outside-neuro-model-test.ncr")
+                throw AssertionError("Path traversal should be rejected")
+            } catch (_: IllegalArgumentException) {
+                // Expected: only generated model file names are accepted.
+            }
+            try {
+                store.delete("../outside-neuro-model-test.ncr")
+                throw AssertionError("Path traversal delete should be rejected")
+            } catch (_: IllegalArgumentException) {
+                // Expected: only generated model file names are accepted.
+            }
+            assertEquals("must remain untouched", outside.readText())
+            outside.delete()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun modelStoreIgnoresCorruptedModelFiles() {
+        val dir = Files.createTempDirectory("neuro-model-corrupt-test").toFile()
+        try {
+            val store = CharacterModelStore(dir)
+            dir.resolve("model_0123456789abcdef0123456789abcdef.ncr").writeBytes(byteArrayOf(1, 2, 3))
+            assertTrue(store.list().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }
