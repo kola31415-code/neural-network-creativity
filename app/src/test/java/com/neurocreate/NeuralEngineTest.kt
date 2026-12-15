@@ -59,4 +59,42 @@ class NeuralEngineTest {
         }
     }
 
+    @Test
+    fun adamLearnsXorInsteadOfOnlyReturningFiniteValues() {
+        val samples = ExampleData.xor()
+        val network = DenseNetwork(
+            inputSize = 2,
+            outputSize = 1,
+            config = TrainingConfig(
+                hiddenLayers = listOf(8, 8),
+                epochs = 4_000,
+                learningRate = 0.03,
+                optimizer = Optimizer.ADAM,
+                activation = Activation.TANH
+            )
+        )
+        val result = network.train(
+            samples.map { it.first },
+            samples.map { it.second },
+            4_000,
+            { _, _ -> }
+        )
+        result.predictions.zip(samples).forEach { (prediction, sample) ->
+            val expected = sample.second[0]
+            if (expected == 1.0) assertTrue("XOR positive case was not learned", prediction[0] > 0.8)
+            else assertTrue("XOR negative case was not learned", prediction[0] < 0.2)
+        }
+    }
+
+    @Test
+    fun rejectsInvalidLearningRateAtConstruction() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DenseNetwork(
+                inputSize = 2,
+                outputSize = 1,
+                config = TrainingConfig(hiddenLayers = listOf(4), learningRate = Double.NaN)
+            )
+        }
+    }
+
 }
