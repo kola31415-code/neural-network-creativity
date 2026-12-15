@@ -240,9 +240,14 @@ private fun ChatFirstApp(directory: String) {
                                 val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
                                 val model = active!!.model
                                 scope.launch {
-                                    val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
-                                    messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
-                                    generating = false
+                                    try {
+                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
+                                        messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
+                                    } catch (_: Exception) {
+                                        messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
+                                    } finally {
+                                        generating = false
+                                    }
                                 }
                             },
                             modifier = Modifier.size(40.dp)

@@ -339,6 +339,7 @@ class CharacterLanguageModel private constructor(
                     LanguageTrainingPoint(input.readInt(), input.readDouble(), input.readDouble())
                         .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
                 }
+                require(input.read() == -1) { "Файл модели содержит лишние данные." }
                 return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
             }
         }
