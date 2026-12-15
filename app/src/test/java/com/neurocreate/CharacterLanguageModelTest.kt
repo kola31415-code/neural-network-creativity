@@ -157,4 +157,31 @@ class CharacterLanguageModelTest {
         }
     }
 
+
+    @Test
+    fun replacingModelFileUsesAtomicCompleteFile() {
+        val dir = Files.createTempDirectory("neuro-atomic-save-test").toFile()
+        val file = java.io.File(dir, "model.ncr")
+        try {
+            val model = CharacterLanguageModel.train(
+                data = listOf("а" to "б"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+            model.save(file)
+            val original = file.readBytes()
+            model.save(file)
+            assertTrue(file.isFile && file.length() > 0L)
+            assertTrue(CharacterLanguageModel.load(file).usesLiquidLayer)
+            assertTrue(original.contentEquals(file.readBytes()))
+            assertFalse(dir.listFiles()?.any { it.name.endsWith(".tmp") } ?: false)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }
