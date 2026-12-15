@@ -97,8 +97,17 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Нейро Криэйт") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные").forEachIndexed { i, label ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("⚙", "◉", "▣", "⌁")[i]) }, label = { Text(label) })
+                    listOf("Обучение", "Чат", "Модели", "Данные", "CNN").forEachIndexed { i, label ->
+                        val cnnDestination = i == 4
+                        NavigationBarItem(
+                            selected = !cnnDestination && tab == i,
+                            onClick = {
+                                if (cnnDestination) context.startActivity(Intent(context, CnnImageLabActivity::class.java))
+                                else tab = i
+                            },
+                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "▧")[i]) },
+                            label = { Text(label) }
+                        )
                     }
                 }
             },
@@ -117,7 +126,8 @@ private fun ChatFirstApp(directory: String) {
                         else { pairs = pairs + PairRow(System.currentTimeMillis(), prompt.trim(), answer.trim()); prompt = ""; answer = ""; error = null }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Добавить пару в обучающие данные") }
                     Text("Примеров: ${pairs.size}", style = MaterialTheme.typography.titleMedium)
-                    pairs.forEach { row ->
+                    if (pairs.size > 20) Text("Показаны последние 20 примеров. Все данные участвуют в обучении.")
+                    pairs.takeLast(20).forEach { row ->
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Запрос: ${row.prompt}", style = MaterialTheme.typography.bodyMedium)
@@ -266,14 +276,27 @@ private fun ChatFirstApp(directory: String) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
-                                            active = withContext(Dispatchers.IO) { store.load(model.fileName) }
-                                            messages = listOf(ChatLine(false, "Модель «${model.name}» загружена. Напиши сообщение."))
-                                            tab = 1
+                                            try {
+                                                active = withContext(Dispatchers.IO) { store.load(model.fileName) }
+                                                messages = listOf(ChatLine(false, "Модель «${model.name}» загружена. Напиши сообщение."))
+                                                tab = 1
+                                                error = null
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Не удалось открыть модель."
+                                            }
                                         }
                                     }) { Text("Открыть чат") }
                                     TextButton(onClick = {
-                                        store.delete(model.fileName); models = store.list()
-                                        if (active?.fileName == model.fileName) active = null
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { store.delete(model.fileName) }
+                                                models = withContext(Dispatchers.IO) { store.list() }
+                                                if (active?.fileName == model.fileName) active = null
+                                                error = null
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Не удалось удалить модель."
+                                            }
+                                        }
                                     }) { Text("Удалить") }
                                 }
                             }
@@ -294,7 +317,10 @@ private fun ChatFirstApp(directory: String) {
                         LossChartV2(chart)
                     }
                     Text("Пары данных")
-                    pairs.forEachIndexed { i, p -> Text("${i+1}. «${p.prompt}» → «${p.answer}»") }
+                    if (pairs.size > 100) Text("Показаны последние 100 из ${pairs.size} пар.")
+                    pairs.takeLast(100).forEachIndexed { i, p ->
+                        Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
+                    }
                 }
             }
         }
