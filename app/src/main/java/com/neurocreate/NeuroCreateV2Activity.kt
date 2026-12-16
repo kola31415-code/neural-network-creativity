@@ -142,7 +142,7 @@ private fun ChatFirstApp(directory: String) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая ошибка, % (0 = режим 10 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
+                        OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая символьная ошибка, % (0 = режим 10 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
                         OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейронов в рекуррентном слое") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
                     OutlinedTextField(rateText, { rateText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) }, label = { Text("Скорость обучения") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -221,7 +221,8 @@ private fun ChatFirstApp(directory: String) {
                     Text(status)
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Символьная ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text("Проверяется точность предсказания отдельных символов на обучающих примерах, а не смысловая правильность ответа.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
