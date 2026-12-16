@@ -248,7 +248,7 @@ private fun ChatFirstApp(directory: String) {
                             enabled = active != null && chatInput.isNotBlank() && !generating,
                             onClick = {
                                 val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
-                                val model = active!!.model
+                                val model = requireNotNull(active?.model) { "Сначала открой модель." }
                                 scope.launch {
                                     try {
                                         val contextualPrompt = DialogueContext.build(messages.map { it.user to it.text }, text)
