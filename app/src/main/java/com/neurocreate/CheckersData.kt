@@ -96,8 +96,31 @@ object CheckersData {
                 pieces.remove(move.piece)
                 move.capturedSquare?.let { captured -> pieces.removeAll { it.square == captured } }
                 val row = move.destination / 8
-                val promoted = move.piece.king || (side == 1 && row == 7) || (side == -1 && row == 0)
-                pieces += Piece(move.destination, side, promoted)
+                var movingPiece = Piece(
+                    move.destination,
+                    side,
+                    move.piece.king || (side == 1 && row == 7) || (side == -1 && row == 0)
+                )
+                pieces += movingPiece
+
+                // A capture is one turn, not one move: finish the same piece's
+                // mandatory capture chain before passing the turn to the opponent.
+                while (move.capturedSquare != null) {
+                    val continuation = moves(pieces, side)
+                        .filter { it.piece == movingPiece && it.capturedSquare != null }
+                        .randomOrNull(random) ?: break
+                    pieces.remove(movingPiece)
+                    continuation.capturedSquare?.let { captured ->
+                        pieces.removeAll { it.square == captured }
+                    }
+                    val nextRow = continuation.destination / 8
+                    movingPiece = Piece(
+                        continuation.destination,
+                        side,
+                        movingPiece.king || (side == 1 && nextRow == 7) || (side == -1 && nextRow == 0)
+                    )
+                    pieces += movingPiece
+                }
                 side = -side
             }
             return pieces
