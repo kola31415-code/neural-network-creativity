@@ -76,7 +76,13 @@ class CharacterLanguageModel private constructor(
 
         repeat(maxChars.coerceIn(1, 500)) {
             val (nextState, probabilities) = step(lastToken, state)
-            val next = sampleToken(probabilities, recentTokens, temperature, topK, repetitionPenalty, random)
+            // Do not allow an immediate end marker: short random fragments are not useful answers.
+            val samplingProbabilities = probabilities.copyOf()
+            if (result.length < 3) {
+                samplingProbabilities[CharacterTokens.id('\n')] = 0.0
+                samplingProbabilities[CharacterTokens.id(' ')] = 0.0
+            }
+            val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
@@ -265,6 +271,7 @@ class CharacterLanguageModel private constructor(
                 equilibrium.indices.forEach { equilibrium[it] = equilibrium[it].coerceIn(-10.0, 10.0) }
             }
 
+            val answerMarker = CharacterTokens.encode("\nответ:")
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             val blockSize = if (zeroTarget) 10_000 else 100
@@ -289,6 +296,10 @@ class CharacterLanguageModel private constructor(
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         val gates = Array(sequence.size) { DoubleArray(hiddenSize) }
+                        val answerStart = (0..(sequence.size - answerMarker.size).coerceAtLeast(0))
+                            .lastOrNull { start -> start + answerMarker.size <= sequence.size &&
+                                answerMarker.indices.all { offset -> sequence[start + offset] == answerMarker[offset] } }
+                            ?.plus(answerMarker.size) ?: 0
                         for (t in 1 until sequence.size) {
                             val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val (h, p) = run {
@@ -310,9 +321,11 @@ class CharacterLanguageModel private constructor(
                             }
                             states[t] = h; probs[t] = p
                             val target = sequence[t]
-                            lossSum -= ln(p[target].coerceAtLeast(1e-12))
-                            if (p.indices.maxByOrNull { p[it] } == target) correct++
-                            count++
+                            if (t >= answerStart) {
+                                lossSum -= ln(p[target].coerceAtLeast(1e-12))
+                                if (p.indices.maxByOrNull { p[it] } == target) correct++
+                                count++
+                            }
                         }
 
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
