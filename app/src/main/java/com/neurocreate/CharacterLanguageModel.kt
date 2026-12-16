@@ -55,22 +55,71 @@ class CharacterLanguageModel private constructor(
         return h to DoubleArray(vocab) { probs[it] / total }
     }
 
-    fun generate(prompt: String, maxChars: Int): String {
-        val prefix = CharacterTokens.encode("вопрос: $prompt\nответ:")
+    fun generate(
+        prompt: String,
+        maxChars: Int,
+        temperature: Double = 0.85,
+        topK: Int = 16,
+        repetitionPenalty: Double = 1.12,
+        seed: Long? = null
+    ): String {
+        require(temperature.isFinite() && temperature in 0.1..2.0)
+        require(topK in 1..vocab)
+        require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
+        val prefix = CharacterTokens.encode("вопрос: ${prompt.take(1_900)}\nответ:")
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
         var lastToken = prefix.last()
         val result = StringBuilder()
+        val recentTokens = ArrayDeque<Int>()
+        val random = seed?.let { Random(it) } ?: Random.Default
+
         repeat(maxChars.coerceIn(1, 500)) {
             val (nextState, probabilities) = step(lastToken, state)
-            val next = probabilities.indices.maxByOrNull { probabilities[it] } ?: return@repeat
+            val next = sampleToken(probabilities, recentTokens, temperature, topK, repetitionPenalty, random)
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
+            recentTokens.addLast(next)
+            if (recentTokens.size > 48) recentTokens.removeFirst()
             state = nextState
             lastToken = next
         }
         return result.toString().trim()
+    }
+
+    internal fun sampleToken(
+        probabilities: DoubleArray,
+        recentTokens: Collection<Int>,
+        temperature: Double,
+        topK: Int,
+        repetitionPenalty: Double,
+        random: Random
+    ): Int {
+        require(probabilities.isNotEmpty() && probabilities.all { it.isFinite() && it >= 0.0 })
+        require(temperature.isFinite() && temperature in 0.1..2.0)
+        require(topK in 1..probabilities.size)
+        require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
+        val candidates = probabilities.indices
+            .filter { probabilities[it] > 0.0 }
+            .sortedByDescending { probabilities[it] }
+            .take(topK)
+        if (candidates.isEmpty()) return 0
+        val recent = recentTokens.toSet()
+        val adjusted = candidates.map { token ->
+            var logit = ln(probabilities[token].coerceAtLeast(1e-12)) / temperature
+            if (token in recent) logit -= ln(repetitionPenalty)
+            token to logit
+        }
+        val maxLogit = adjusted.maxOf { it.second }
+        val weights = adjusted.map { exp((it.second - maxLogit).coerceIn(-60.0, 0.0)) }
+        val total = weights.sum().coerceAtLeast(1e-300)
+        var choice = random.nextDouble() * total
+        for (index in adjusted.indices) {
+            choice -= weights[index]
+            if (choice <= 0.0) return adjusted[index].first
+        }
+        return adjusted.last().first
     }
 
     internal fun save(file: File) {
@@ -231,8 +280,12 @@ class CharacterLanguageModel private constructor(
                     var lossSum = 0.0
                     var correct = 0
                     var count = 0
-                    sequences.shuffled(random).forEach { sequence ->
-                        if (shouldStop()) throw InterruptedException("Обучение остановлено пользователем.")
+                    var stopRequested = false
+                    for (sequence in sequences.shuffled(random)) {
+                        if (shouldStop()) {
+                            stopRequested = true
+                            break
+                        }
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         val gates = Array(sequence.size) { DoubleArray(hiddenSize) }
@@ -314,9 +367,17 @@ class CharacterLanguageModel private constructor(
                         val thermalPause = thermalCooldownMillis().coerceIn(0L, 100L)
                         if (thermalPause > 0L) Thread.sleep(thermalPause)
                     }
-                    finalLoss = lossSum / count.coerceAtLeast(1)
-                    finalError = 100.0 * (1.0 - correct.toDouble() / count.coerceAtLeast(1))
+                    if (count == 0) {
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                    }
+                    finalLoss = lossSum / count
+                    finalError = 100.0 * (1.0 - correct.toDouble() / count)
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
+                    if (stopRequested || shouldStop()) {
+                        history += LanguageTrainingPoint(epoch, finalLoss, finalError)
+                        onProgress(epoch, finalLoss, finalError)
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                    }
                 }
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
