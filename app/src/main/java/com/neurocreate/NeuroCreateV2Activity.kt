@@ -89,6 +89,8 @@ private fun ChatFirstApp(directory: String) {
     var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
     var generating by remember { mutableStateOf(false) }
+    var benchmarking by remember { mutableStateOf(false) }
+    var benchmarkReport by remember { mutableStateOf<String?>(null) }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
         background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
@@ -241,7 +243,31 @@ private fun ChatFirstApp(directory: String) {
                             }
                         }
                     }
-                    if (generating) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (generating || benchmarking) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    benchmarkReport?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF54D6C7)) }
+                    OutlinedButton(
+                        enabled = active?.model != null && !generating && !benchmarking,
+                        onClick = {
+                            val selectedModel = active?.model
+                            if (selectedModel != null) {
+                                benchmarking = true
+                                benchmarkReport = "Проверка производительности…"
+                                scope.launch {
+                                    try {
+                                        val result = withContext(Dispatchers.Default) {
+                                            InferenceBenchmark.run(selectedModel)
+                                        }
+                                        benchmarkReport = "Медиана: первый символ ${"%.1f".format(result.medianFirstTokenMs)} мс · ответ ${"%.1f".format(result.medianTotalMs)} мс · ${"%.1f".format(result.medianCharsPerSecond)} симв./с (${result.runs} запуска)"
+                                    } catch (e: Exception) {
+                                        benchmarkReport = "Тест не выполнен: ${e.message ?: "ошибка"}"
+                                    } finally {
+                                        benchmarking = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (benchmarking) "Тестирование…" else "Проверить скорость модели") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         OutlinedTextField(chatInput, { chatInput = it.take(2000) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
                         IconButton(
