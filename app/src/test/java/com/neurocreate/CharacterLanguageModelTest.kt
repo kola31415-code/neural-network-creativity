@@ -29,9 +29,9 @@ class CharacterLanguageModelTest {
             assertEquals("Тестовая сеть", listed.first().name)
             assertNull("Model weights should be loaded only when the user opens a model", listed.first().model)
             val loaded = store.load(saved.fileName)
-            assertTrue(loaded.model != null)
-            assertTrue(loaded.model.usesLiquidLayer)
-            assertFalse(loaded.model.generate("привет", 12).contains("\u0000"))
+            val loadedNetwork = requireNotNull(loaded.model)
+            assertTrue(loadedNetwork.usesLiquidLayer)
+            assertFalse(loadedNetwork.generate("привет", 12).contains("\u0000"))
             store.delete(saved.fileName)
             assertTrue(store.list().isEmpty())
         } finally {
@@ -72,7 +72,7 @@ class CharacterLanguageModelTest {
             )
             assertFalse(model.usesLiquidLayer)
             val saved = CharacterModelStore(dir).save("Tanh", model)
-            assertFalse(CharacterModelStore(dir).load(saved.fileName).model.usesLiquidLayer)
+            assertFalse(requireNotNull(CharacterModelStore(dir).load(saved.fileName).model).usesLiquidLayer)
         } finally {
             dir.deleteRecursively()
         }
