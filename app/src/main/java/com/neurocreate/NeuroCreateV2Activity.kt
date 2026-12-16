@@ -251,7 +251,8 @@ private fun ChatFirstApp(directory: String) {
                                 val model = active!!.model
                                 scope.launch {
                                     try {
-                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
+                                        val contextualPrompt = DialogueContext.build(messages.map { it.user to it.text }, text)
+                                        val response = withContext(Dispatchers.Default) { model.generate(contextualPrompt, 160) }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
                                     } catch (_: Exception) {
                                         messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
