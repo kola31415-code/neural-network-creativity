@@ -184,4 +184,44 @@ class CharacterLanguageModelTest {
         }
     }
 
+
+    @Test
+    fun stoppingTrainingPreservesCompletedSequenceUpdates() {
+        var stopChecks = 0
+        val progress = mutableListOf<Triple<Int, Double, Double>>()
+        val model = CharacterLanguageModel.train(
+            data = listOf("первый запрос" to "первый ответ", "второй запрос" to "второй ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 0.0,
+            onProgress = { epoch, loss, error -> progress += Triple(epoch, loss, error) },
+            shouldStop = { ++stopChecks >= 3 }
+        )
+        assertTrue(model.history.isNotEmpty())
+        assertEquals(1, model.history.last().epoch)
+        assertEquals(1, progress.size)
+        assertTrue(model.history.last().loss.isFinite())
+    }
+
+    @Test
+    fun sampledGenerationIsReproducibleAndValidatesControls() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val first = model.generate("привет", 80, seed = 1234L)
+        val second = model.generate("привет", 80, seed = 1234L)
+        assertEquals(first, second)
+        assertTrue(first.length <= 80)
+        assertThrows(IllegalArgumentException::class.java) {
+            model.generate("привет", 20, temperature = Double.NaN)
+        }
+    }
+
 }
