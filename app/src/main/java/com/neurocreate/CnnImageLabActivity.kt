@@ -97,8 +97,15 @@ private fun CnnImageLab(directory: File) {
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: kotlin.error("Не удалось декодировать фотографию.")
-        val scaled = Bitmap.createScaledBitmap(decoded, 32, 32, true)
-        if (scaled !== decoded) decoded.recycle()
+        // Center-crop to a square before resizing. Stretching directly to 32x32
+        // changes object proportions and makes the training and inference inputs unreliable.
+        val cropSize = minOf(decoded.width, decoded.height)
+        val cropLeft = (decoded.width - cropSize) / 2
+        val cropTop = (decoded.height - cropSize) / 2
+        val cropped = Bitmap.createBitmap(decoded, cropLeft, cropTop, cropSize, cropSize)
+        val scaled = Bitmap.createScaledBitmap(cropped, 32, 32, true)
+        if (cropped !== decoded) decoded.recycle()
+        if (scaled !== cropped) cropped.recycle()
         try {
             DoubleArray(32 * 32) { index ->
                 val pixel = scaled.getPixel(index % 32, index / 32)
