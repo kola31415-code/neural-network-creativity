@@ -10,6 +10,12 @@ import java.nio.file.Files
 
 class CharacterLanguageModelTest {
     @Test
+    fun trainingAndInferenceShareTheSameQuestionPromptFormat() {
+        assertEquals("вопрос: Что такое физика?\\nответ:", CharacterTokens.questionPrompt("Что такое физика?"))
+        assertEquals(1_900, CharacterTokens.questionPrompt("x".repeat(2_000)).substringAfter("вопрос: ").substringBefore("\\nответ:").length)
+    }
+
+    @Test
     fun trainingKeepsAnswerAfterLongPrompt() {
         val model = CharacterLanguageModel.train(
             data = listOf("запрос ".repeat(100) to "ответ"),
