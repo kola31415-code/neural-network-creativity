@@ -230,7 +230,7 @@ private fun CnnImageLab(directory: File) {
                                         network
                                     }
                                     val file = withContext(Dispatchers.IO) {
-                                        if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.")
+                                        if (!directory.exists() && !directory.mkdirs()) kotlin.error("Не удалось создать папку моделей.")
                                         val target = File.createTempFile("cnn-model-", ".nccn", directory)
                                         model.save(target)
                                         val labelsTarget = File(target.absolutePath + ".labels")
