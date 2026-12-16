@@ -100,12 +100,13 @@ private fun CnnImageLab(directory: File) {
             bounds.outWidth.toLong() * bounds.outHeight <= 4_000_000_000L) {
             "Недопустимые размеры изображения."
         }
-        var orientation = ExifInterface.ORIENTATION_NORMAL
-        resolver.openInputStream(uri)?.use { stream ->
-            orientation = ExifInterface(stream).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
-            )
-        }
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
         var sampleSize = 1
         while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) {
             sampleSize *= 2
