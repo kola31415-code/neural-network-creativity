@@ -54,6 +54,21 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun generationDoesNotStopAtThreeCharactersWhenAnswerIsLonger() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("что такое физика" to "Физика изучает природу, материю, энергию и законы их взаимодействия."),
+            hiddenSize = 32,
+            learningRate = 0.01,
+            optimizer = Optimizer.ADAM,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val generated = model.generate("что такое физика", maxChars = 80, seed = 42L)
+        assertTrue("A longer trained answer must not be cut off after three characters", generated.length >= 12)
+    }
+
+    @Test
     fun recurrentModelCanTrainSaveAndReload() {
         val dir = Files.createTempDirectory("neuro-model-test").toFile()
         try {
