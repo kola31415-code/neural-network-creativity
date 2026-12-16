@@ -89,10 +89,9 @@ object CheckersData {
             var side = 1
             repeat(random.nextInt(8, 70)) {
                 val options = moves(pieces, side)
-                if (options.isEmpty()) {
-                    side = -side
-                    return@repeat
-                }
+                // A side with no legal move has lost; do not pass the turn and
+                // continue generating an impossible position.
+                if (options.isEmpty()) return pieces
                 val move = options.random(random)
                 pieces.remove(move.piece)
                 move.capturedSquare?.let { captured -> pieces.removeAll { it.square == captured } }
