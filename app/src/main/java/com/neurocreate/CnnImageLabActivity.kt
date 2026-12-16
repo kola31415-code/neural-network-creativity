@@ -86,7 +86,8 @@ private fun CnnImageLab(directory: File) {
         refreshFiles()
     }
 
-    suspend fun readImage(uri: Uri): DoubleArray = withContext(Dispatchers.IO) {
+    suspend fun readImage(uri: Uri, channels: Int = 3): DoubleArray = withContext(Dispatchers.IO) {
+        require(channels == 1 || channels == 3) { "Поддерживаются только 1 или 3 канала." }
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val boundsStream = resolver.openInputStream(uri) ?: kotlin.error("Не удалось открыть фотографию.")
@@ -100,12 +101,19 @@ private fun CnnImageLab(directory: File) {
         val scaled = Bitmap.createScaledBitmap(decoded, 32, 32, true)
         if (scaled !== decoded) decoded.recycle()
         try {
-            DoubleArray(32 * 32) { index ->
-                val pixel = scaled.getPixel(index % 32, index / 32)
+            val planeSize = 32 * 32
+            DoubleArray(planeSize * channels) { index ->
+                val channel = index / planeSize
+                val pixelIndex = index % planeSize
+                val pixel = scaled.getPixel(pixelIndex % 32, pixelIndex / 32)
                 val red = (pixel shr 16 and 0xff) / 255.0
                 val green = (pixel shr 8 and 0xff) / 255.0
                 val blue = (pixel and 0xff) / 255.0
-                (0.299 * red + 0.587 * green + 0.114 * blue).coerceIn(0.0, 1.0)
+                when (channel) {
+                    0 -> if (channels == 1) (0.299 * red + 0.587 * green + 0.114 * blue).coerceIn(0.0, 1.0) else red
+                    1 -> green
+                    else -> blue
+                }
             }
         } finally {
             scaled.recycle()
@@ -134,7 +142,7 @@ private fun CnnImageLab(directory: File) {
             scope.launch {
                 try {
                     val model = activeModel ?: kotlin.error("Сначала загрузи или обучи модель.")
-                    val pixels = readImage(uri)
+                    val pixels = readImage(uri, model.config.inputChannels)
                     val predicted = withContext(Dispatchers.Default) { model.predict(CnnImage(pixels)) }
                     status = "Результат: ${activeLabels.getOrNull(predicted) ?: "Класс $predicted"} (класс ${predicted + 1})."
                     error = null
@@ -187,7 +195,7 @@ private fun CnnImageLab(directory: File) {
                             }
                             val trainingSamples = perClass.flatMap { it.dropLast(1) }
                             val validationSamples = perClass.map { it.last() }
-                            val workPerImage = 8L * 30 * 30 * 3 * 3 + 8L * 15 * 15 * classes.size
+                            val workPerImage = 3L * (8L * 30 * 30 * 3 * 3 + 8L * 15 * 15 * classes.size)
                             val plannedEpochs = minOf(300, (200_000_000L / (trainingSamples.size * workPerImage)).toInt())
                             if (plannedEpochs < 1) {
                                 error = "Набор слишком велик для безопасного запуска на телефоне."
@@ -207,7 +215,7 @@ private fun CnnImageLab(directory: File) {
                                     val model = withContext(Dispatchers.Default) {
                                         val indices = classes.withIndex().associate { it.value to it.index }
                                         val config = CnnConfig(
-                                            imageWidth = 32, imageHeight = 32, inputChannels = 1,
+                                            imageWidth = 32, imageHeight = 32, inputChannels = 3,
                                             filters = 8, kernelSize = 3, poolSize = 2,
                                             classes = classes.size, learningRate = 0.01
                                         )
