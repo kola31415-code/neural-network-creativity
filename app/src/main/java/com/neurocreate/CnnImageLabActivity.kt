@@ -2,6 +2,11 @@ package com.neurocreate
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -89,33 +94,70 @@ private fun CnnImageLab(directory: File) {
     suspend fun readImage(uri: Uri): DoubleArray = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = resolver.openInputStream(uri) ?: kotlin.error("Не удалось открыть фотографию.")
-        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является поддерживаемым изображением." }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: kotlin.error("Не удалось открыть фотографию.")
+        require(bounds.outWidth in 1..100_000 && bounds.outHeight in 1..100_000 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 4_000_000_000L) {
+            "Недопустимые размеры изображения."
+        }
+        var orientation = ExifInterface.ORIENTATION_NORMAL
+        resolver.openInputStream(uri)?.use { stream ->
+            orientation = ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+            )
+        }
         var sampleSize = 1
-        while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256 && sampleSize <= (1 shl 29)) sampleSize *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: kotlin.error("Не удалось декодировать фотографию.")
-        // Center-crop to a square before resizing. Stretching directly to 32x32
-        // changes object proportions and makes the training and inference inputs unreliable.
-        val cropSize = minOf(decoded.width, decoded.height)
-        val cropLeft = (decoded.width - cropSize) / 2
-        val cropTop = (decoded.height - cropSize) / 2
-        val cropped = Bitmap.createBitmap(decoded, cropLeft, cropTop, cropSize, cropSize)
-        val scaled = Bitmap.createScaledBitmap(cropped, 32, 32, true)
-        if (cropped !== decoded) decoded.recycle()
-        if (scaled !== cropped) cropped.recycle()
+        val matrix = Matrix().apply {
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
+            }
+        }
+        val oriented = if (orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270 &&
+            orientation != ExifInterface.ORIENTATION_NORMAL) {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        } else decoded
+        if (oriented !== decoded) decoded.recycle()
+
+        // Fit the complete photo into a square canvas. Letterboxing preserves the
+        // object's proportions and prevents the old center-crop from cutting off edges.
+        val fitted = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(fitted)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val scale = minOf(32f / oriented.width, 32f / oriented.height)
+            val width = oriented.width * scale
+            val height = oriented.height * scale
+            val destination = RectF((32f - width) / 2f, (32f - height) / 2f,
+                (32f + width) / 2f, (32f + height) / 2f)
+            canvas.drawBitmap(oriented, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+        } finally {
+            oriented.recycle()
+        }
         try {
             DoubleArray(32 * 32) { index ->
-                val pixel = scaled.getPixel(index % 32, index / 32)
+                val pixel = fitted.getPixel(index % 32, index / 32)
                 val red = (pixel shr 16 and 0xff) / 255.0
                 val green = (pixel shr 8 and 0xff) / 255.0
                 val blue = (pixel and 0xff) / 255.0
                 (0.299 * red + 0.587 * green + 0.114 * blue).coerceIn(0.0, 1.0)
             }
         } finally {
-            scaled.recycle()
+            fitted.recycle()
         }
     }
 
