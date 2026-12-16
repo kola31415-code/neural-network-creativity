@@ -207,7 +207,7 @@ private fun CnnImageLab(directory: File) {
             ) {
                 item {
                     Text("Локальная свёрточная нейросеть", style = MaterialTheme.typography.headlineSmall)
-                    Text("Фотографии обрабатываются на телефоне. Изображения приводятся к 32×32 и оттенкам серого. Ничего не отправляется в интернет.")
+                    Text("Поддерживаются распространённые форматы Android: JPEG, PNG и WebP; HEIF/AVIF — в зависимости от версии системы. Фото автоматически поворачивается по EXIF, вписывается в квадрат без обрезки, уменьшается до 32×32 и переводится в оттенки серого. Мелкие детали при таком уменьшении теряются. Обработка полностью офлайн.")
                     OutlinedTextField(
                         value = label,
                         onValueChange = { label = it.take(40) },
@@ -316,7 +316,7 @@ private fun CnnImageLab(directory: File) {
                     ) { Text(if (training) "Обучение…" else "Обучить CNN (до $totalEpochs эпох)") }
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Обучение: ${"%.1f".format(accuracy)}% · Проверка: ${"%.1f".format(validationAccuracy)}%")
+                        Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Обучение: ${"%.1f".format(accuracy)}% · Проверка (последний замер): ${"%.1f".format(validationAccuracy)}%")
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     Text(status)
