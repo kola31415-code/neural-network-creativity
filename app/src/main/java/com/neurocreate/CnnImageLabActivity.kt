@@ -141,7 +141,7 @@ private fun CnnImageLab(directory: File) {
             } finally {
                 oriented.recycle()
             }
-            try {
+            return try {
                 DoubleArray(32 * 32) { index ->
                     val pixel = fitted.getPixel(index % 32, index / 32)
                     val red = (pixel shr 16 and 0xff) / 255.0
