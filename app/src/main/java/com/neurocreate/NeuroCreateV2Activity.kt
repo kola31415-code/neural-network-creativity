@@ -100,7 +100,7 @@ private fun ChatFirstApp(directory: String) {
         background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
     )) {
         Scaffold(
-            topBar = { TopAppBar(title = { Text("Нейро Криэйт") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
+            topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
             bottomBar = {
                 NavigationBar {
                     listOf("Обучение", "Чат", "Модели", "Данные", "CNN").forEachIndexed { i, label ->
@@ -143,7 +143,7 @@ private fun ChatFirstApp(directory: String) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая ошибка, % (0 = режим 10 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
+                        OutlinedTextField(targetError, { targetError = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) }, label = { Text("Целевая ошибка, % (0 = режим до 60 000 эпох)") }, modifier = Modifier.weight(1.4f), singleLine = true)
                         OutlinedTextField(hidden, { hidden = it.filter(Char::isDigit).take(3) }, label = { Text("Нейронов в рекуррентном слое") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
                     OutlinedTextField(rateText, { rateText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) }, label = { Text("Скорость обучения") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
