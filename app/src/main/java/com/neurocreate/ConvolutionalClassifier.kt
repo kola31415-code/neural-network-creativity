@@ -97,6 +97,17 @@ class ConvolutionalClassifier(config: CnnConfig) {
         return output.indices.maxByOrNull { output[it] } ?: 0
     }
 
+    /** Classifies several views of one source photo by averaging their class probabilities. */
+    fun predictViews(images: List<CnnImage>): Int {
+        require(images.isNotEmpty()) { "Для распознавания нужен хотя бы один фрагмент изображения." }
+        val combined = DoubleArray(config.classes)
+        images.forEach { image ->
+            val output = probabilities(image)
+            for (index in combined.indices) combined[index] += output[index]
+        }
+        return combined.indices.maxByOrNull { combined[it] } ?: 0
+    }
+
     /** Saves the complete architecture and learned parameters to a local file. */
     fun save(file: File) {
         val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
@@ -161,9 +172,14 @@ class ConvolutionalClassifier(config: CnnConfig) {
         val validationWork = validation.size.toLong() *
             (config.filters.toLong() * convWidth * convHeight * config.inputChannels *
                 config.kernelSize * config.kernelSize + featureCount.toLong() * config.classes)
-        require(validationWork <= MAX_VALIDATION_WORK) {
+        require(validationWork in 1..MAX_VALIDATION_WORK) {
             "Проверочная выборка слишком велика для выбранной архитектуры."
         }
+        // Full validation on every epoch can dominate CPU time on mobile. Adapt
+        // the interval so the total validation work stays within a fixed budget.
+        val maxValidationRuns = maxOf(1L, MAX_VALIDATION_WORK / validationWork)
+        val validationInterval = ((epochs.toLong() + maxValidationRuns - 1L) / maxValidationRuns).toInt()
+        var lastValidationAccuracy = 0.0
 
         val history = mutableListOf<CnnTrainingPoint>()
         val order = training.indices.toList()
@@ -231,15 +247,18 @@ class ConvolutionalClassifier(config: CnnConfig) {
 
             if (processed == 0) break
             val accuracy = 100.0 * correct / processed
-            val validationCorrect = validation.count { sample ->
-                val output = forward(sample.pixels).probabilities
-                output.indices.maxByOrNull { output[it] } == sample.label
+            if (epoch % validationInterval == 0 || epoch == epochs || shouldStop()) {
+                val validationCorrect = validation.count { sample ->
+                    val output = forward(sample.pixels).probabilities
+                    output.indices.maxByOrNull { output[it] } == sample.label
+                }
+                lastValidationAccuracy = 100.0 * validationCorrect / validation.size
             }
             val point = CnnTrainingPoint(
                 epoch = epoch,
                 loss = lossSum / processed,
                 accuracyPercent = accuracy,
-                validationAccuracyPercent = 100.0 * validationCorrect / validation.size
+                validationAccuracyPercent = lastValidationAccuracy
             )
             require(point.loss.isFinite() && point.accuracyPercent.isFinite() &&
                 point.validationAccuracyPercent.isFinite()) { "Обучение получило некорректные числовые значения." }
