@@ -193,11 +193,20 @@ class CharacterLanguageModel private constructor(
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
             require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
             require(cooldownMillis in 0L..100L)
-            val sequences = data.map { (q, a) ->
-                val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
-                ids.take(512).toIntArray()
+            // Keep the full prompt and answer together. The generation path accepts the same
+            // 1,900-character prompt, while answer length is bounded to keep memory predictable.
+            val sequences = data.map { (question, answer) ->
+                require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
+                val prompt = "вопрос: ${question.take(1_900)}\nответ:"
+                CharacterTokens.encode(prompt) + CharacterTokens.encode(answer.take(500) + "\n")
             }.filter { it.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
+            require(sequences.all { sequence ->
+                val marker = CharacterTokens.encode("\nответ:")
+                val markerStart = (0..(sequence.size - marker.size).coerceAtLeast(0))
+                    .lastOrNull { start -> marker.indices.all { offset -> sequence[start + offset] == marker[offset] } }
+                markerStart != null && markerStart + marker.size < sequence.size
+            }) { "Не удалось выделить ответ в обучающих данных." }
             require(sequences.sumOf { it.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
 
             val vocab = CharacterTokens.alphabet.size
@@ -275,7 +284,9 @@ class CharacterLanguageModel private constructor(
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             val blockSize = if (zeroTarget) 10_000 else 100
-            val maxBlocks = if (zeroTarget) 6 else Int.MAX_VALUE
+            // Bound training on mobile even when the requested error is never reached.
+            val maxEpochs = if (zeroTarget) 10_000 else 5_000
+            val maxBlocks = (maxEpochs + blockSize - 1) / blockSize
             var epoch = 0
             var finalLoss = Double.POSITIVE_INFINITY
             var finalError = 100.0
@@ -338,7 +349,13 @@ class CharacterLanguageModel private constructor(
                         var future = DoubleArray(hiddenSize)
                         for (t in sequence.lastIndex downTo 1) {
                             val target = sequence[t]
-                            val dlogits = DoubleArray(vocab) { j -> probs[t][j] - if (j == target) 1.0 else 0.0 }
+                            // Prompt tokens build the recurrent context, but only answer tokens
+                            // contribute a supervised loss. Gradients still flow backward through
+                            // prompt states via 'future'.
+                            val isAnswerToken = t >= answerStart
+                            val dlogits = DoubleArray(vocab) { j ->
+                                if (!isAnswerToken) 0.0 else probs[t][j] - if (j == target) 1.0 else 0.0
+                            }
                             for (j in 0 until vocab) {
                                 gby[j] += dlogits[j]
                                 for (k in 0 until hiddenSize) gwy[j][k] += dlogits[j] * states[t][k]
@@ -367,7 +384,8 @@ class CharacterLanguageModel private constructor(
                                 recurrentGradient + if (useLiquidLayer) dh[k] * (1.0 - 0.1 / tau[k] - 0.1 * gates[t][k]) else 0.0
                             }
                         }
-                        val scale = 1.0 / (sequence.size - 1)
+                        val answerTokenCount = sequence.size - answerStart
+                        val scale = 1.0 / answerTokenCount
                         val grads = mutableListOf<DoubleArray>()
                         gwx.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         gwh.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
