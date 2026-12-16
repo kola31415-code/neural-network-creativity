@@ -61,7 +61,8 @@ class CharacterLanguageModel private constructor(
         temperature: Double = 0.85,
         topK: Int = 16,
         repetitionPenalty: Double = 1.12,
-        seed: Long? = null
+        seed: Long? = null,
+        onToken: ((Char) -> Unit)? = null
     ): String {
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
@@ -80,6 +81,7 @@ class CharacterLanguageModel private constructor(
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
+            onToken?.invoke(ch)
             recentTokens.addLast(next)
             if (recentTokens.size > 48) recentTokens.removeFirst()
             state = nextState
