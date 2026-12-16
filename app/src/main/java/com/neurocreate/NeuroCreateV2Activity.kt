@@ -248,7 +248,7 @@ private fun ChatFirstApp(directory: String) {
                             enabled = active != null && chatInput.isNotBlank() && !generating,
                             onClick = {
                                 val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
-                                val model = active!!.model
+                                val model = requireNotNull(active?.model) { "Сначала открой модель." }
                                 scope.launch {
                                     try {
                                         val contextualPrompt = DialogueContext.build(messages.map { it.user to it.text }, text)
@@ -273,7 +273,7 @@ private fun ChatFirstApp(directory: String) {
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(model.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${if (model.model.usesLiquidLayer) "Символьная сеть · LTC" else "Символьная сеть · tanh-RNN"} · ${model.tokenCount} токенов", color = Color.LightGray)
+                                Text("Символьная сеть · ${model.tokenCount} токенов · веса загрузятся при открытии", color = Color.LightGray)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
