@@ -10,6 +10,21 @@ import java.nio.file.Files
 
 class CharacterLanguageModelTest {
     @Test
+    fun generationDoesNotCollapseToOneCharacter() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val generated = model.generate("привет", maxChars = 8, seed = 7L)
+        assertTrue("Generation should not terminate after one character", generated.length >= 3)
+    }
+
+    @Test
     fun recurrentModelCanTrainSaveAndReload() {
         val dir = Files.createTempDirectory("neuro-model-test").toFile()
         try {
