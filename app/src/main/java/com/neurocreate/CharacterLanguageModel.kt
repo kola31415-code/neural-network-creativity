@@ -282,9 +282,11 @@ class CharacterLanguageModel private constructor(
 
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
-            val blockSize = if (zeroTarget) 10_000 else 100
-            // Bound training on mobile even when the requested error is never reached.
-            val maxEpochs = if (zeroTarget) 10_000 else 5_000
+            // For a zero target, run 10,000 epochs per evaluation round and repeat
+            // only if the measured answer-token error is still above 0.1%.
+            // The six-round ceiling keeps the workload bounded on mobile devices.
+            val blockSize = if (zeroTarget) 1_000 else 100
+            val maxEpochs = if (zeroTarget) 60_000 else 5_000
             val maxBlocks = (maxEpochs + blockSize - 1) / blockSize
             var epoch = 0
             var finalLoss = Double.POSITIVE_INFINITY
@@ -411,8 +413,9 @@ class CharacterLanguageModel private constructor(
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
                 val stopThreshold = if (zeroTarget) 0.1 else targetErrorPercent
-                if (finalError <= stopThreshold) break
-                if (zeroTarget && blocks >= 6) break
+                val isEvaluationRound = !zeroTarget || blocks % 10 == 0
+                if (isEvaluationRound && finalError <= stopThreshold) break
+                if (zeroTarget && blocks >= 60) break
             }
             return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
         }
