@@ -80,9 +80,10 @@ class CharacterLanguageModel private constructor(
             val (nextState, probabilities) = step(lastToken, state)
             // Do not allow an immediate end marker: short random fragments are not useful answers.
             val samplingProbabilities = probabilities.copyOf()
-            if (result.length < 3) {
+            // Prevent the learned line-ending token from truncating every reply
+            // after three characters. Require a minimum useful response length first.
+            if (result.length < MIN_GENERATED_CHARS) {
                 samplingProbabilities[CharacterTokens.id('\n')] = 0.0
-                samplingProbabilities[CharacterTokens.id(' ')] = 0.0
             }
             val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
             val ch = CharacterTokens.alphabet[next]
@@ -178,6 +179,7 @@ class CharacterLanguageModel private constructor(
         private const val MAGIC = 0x4E435233
         private const val LEGACY_MAGIC = 0x4E435232
         private const val MAX_FILE_SIZE = 16L * 1024 * 1024
+        private const val MIN_GENERATED_CHARS = 12
 
         fun train(
             data: List<Pair<String, String>>,
