@@ -324,7 +324,7 @@ class CharacterLanguageModel private constructor(
 
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
-            // For a zero target, run 10,000 epochs per evaluation round and repeat
+            // For a zero target, evaluate every 1,000 epochs and repeat
             // only if the measured answer-token error is still above 0.1%.
             // The six-round ceiling keeps the workload bounded on mobile devices.
             val blockSize = if (zeroTarget) 1_000 else 100
