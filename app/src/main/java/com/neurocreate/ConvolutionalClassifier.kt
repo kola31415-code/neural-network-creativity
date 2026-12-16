@@ -97,6 +97,17 @@ class ConvolutionalClassifier(config: CnnConfig) {
         return output.indices.maxByOrNull { output[it] } ?: 0
     }
 
+    /** Classifies several views of one source photo by averaging their class probabilities. */
+    fun predictViews(images: List<CnnImage>): Int {
+        require(images.isNotEmpty()) { "Для распознавания нужен хотя бы один фрагмент изображения." }
+        val combined = DoubleArray(config.classes)
+        images.forEach { image ->
+            val output = probabilities(image)
+            for (index in combined.indices) combined[index] += output[index]
+        }
+        return combined.indices.maxByOrNull { combined[it] } ?: 0
+    }
+
     /** Saves the complete architecture and learned parameters to a local file. */
     fun save(file: File) {
         val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
