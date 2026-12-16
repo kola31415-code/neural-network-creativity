@@ -157,4 +157,71 @@ class CharacterLanguageModelTest {
         }
     }
 
+
+    @Test
+    fun replacingModelFileUsesAtomicCompleteFile() {
+        val dir = Files.createTempDirectory("neuro-atomic-save-test").toFile()
+        val file = java.io.File(dir, "model.ncr")
+        try {
+            val model = CharacterLanguageModel.train(
+                data = listOf("а" to "б"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+            model.save(file)
+            val original = file.readBytes()
+            model.save(file)
+            assertTrue(file.isFile && file.length() > 0L)
+            assertTrue(CharacterLanguageModel.load(file).usesLiquidLayer)
+            assertTrue(original.contentEquals(file.readBytes()))
+            assertFalse(dir.listFiles()?.any { it.name.endsWith(".tmp") } ?: false)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun stoppingTrainingPreservesCompletedSequenceUpdates() {
+        var stopChecks = 0
+        val progress = mutableListOf<Triple<Int, Double, Double>>()
+        val model = CharacterLanguageModel.train(
+            data = listOf("первый запрос" to "первый ответ", "второй запрос" to "второй ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 0.0,
+            onProgress = { epoch, loss, error -> progress += Triple(epoch, loss, error) },
+            shouldStop = { ++stopChecks >= 3 }
+        )
+        assertTrue(model.history.isNotEmpty())
+        assertEquals(1, model.history.last().epoch)
+        assertEquals(1, progress.size)
+        assertTrue(model.history.last().loss.isFinite())
+    }
+
+    @Test
+    fun sampledGenerationIsReproducibleAndValidatesControls() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val first = model.generate("привет", 80, seed = 1234L)
+        val second = model.generate("привет", 80, seed = 1234L)
+        assertEquals(first, second)
+        assertTrue(first.length <= 80)
+        assertThrows(IllegalArgumentException::class.java) {
+            model.generate("привет", 20, temperature = Double.NaN)
+        }
+    }
+
 }

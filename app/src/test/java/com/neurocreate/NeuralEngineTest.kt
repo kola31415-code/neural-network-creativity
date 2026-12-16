@@ -59,4 +59,30 @@ class NeuralEngineTest {
         }
     }
 
+
+    @Test
+    fun denseNetworkRejectsInvalidTrainingConfiguration() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DenseNetwork(2, 1, TrainingConfig(hiddenLayers = listOf(4), learningRate = Double.NaN))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DenseNetwork(2, 1, TrainingConfig(hiddenLayers = listOf(4), epochs = 0))
+        }
+    }
+
+    @Test
+    fun reluWeightsUseHeUniformVarianceBounds() {
+        val network = DenseNetwork(
+            inputSize = 64,
+            outputSize = 1,
+            config = TrainingConfig(hiddenLayers = listOf(64), activation = Activation.RELU),
+            seed = 7
+        )
+        val weights = network.exportParameters().first().take(64 * 64)
+        val heLimit = kotlin.math.sqrt(6.0 / 64.0)
+        val oldLimit = kotlin.math.sqrt(2.0 / 64.0)
+        assertTrue(weights.all { kotlin.math.abs(it) <= heLimit + 1e-12 })
+        assertTrue(weights.any { kotlin.math.abs(it) > oldLimit })
+    }
+
 }
