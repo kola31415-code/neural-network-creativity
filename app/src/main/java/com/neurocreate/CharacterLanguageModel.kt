@@ -78,7 +78,10 @@ class CharacterLanguageModel private constructor(
             val (nextState, probabilities) = step(lastToken, state)
             // Do not allow an immediate end marker: short random fragments are not useful answers.
             val samplingProbabilities = probabilities.copyOf()
-            if (result.length < 3) samplingProbabilities[CharacterTokens.id('\n')] = 0.0
+            if (result.length < 3) {
+                samplingProbabilities[CharacterTokens.id('\n')] = 0.0
+                samplingProbabilities[CharacterTokens.id(' ')] = 0.0
+            }
             val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
