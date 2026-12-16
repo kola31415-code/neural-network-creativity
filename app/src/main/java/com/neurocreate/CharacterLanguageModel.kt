@@ -26,6 +26,8 @@ object CharacterTokens {
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
 
+private data class LanguageTrainingSequence(val tokens: IntArray, val answerStart: Int)
+
 class CharacterLanguageModel private constructor(
     private val hiddenSize: Int,
     private val optimizer: Optimizer,
@@ -197,17 +199,15 @@ class CharacterLanguageModel private constructor(
             // 1,900-character prompt, while answer length is bounded to keep memory predictable.
             val sequences = data.map { (question, answer) ->
                 require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
-                val prompt = "вопрос: ${question.take(1_900)}\nответ:"
-                CharacterTokens.encode(prompt) + CharacterTokens.encode(answer.take(500) + "\n")
-            }.filter { it.size >= 3 }
+                val promptIds = CharacterTokens.encode("вопрос: ${question.take(1_900)}\nответ:")
+                val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
+                LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
+            }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
-            require(sequences.all { sequence ->
-                val marker = CharacterTokens.encode("\nответ:")
-                val markerStart = (0..(sequence.size - marker.size).coerceAtLeast(0))
-                    .lastOrNull { start -> marker.indices.all { offset -> sequence[start + offset] == marker[offset] } }
-                markerStart != null && markerStart + marker.size < sequence.size
-            }) { "Не удалось выделить ответ в обучающих данных." }
-            require(sequences.sumOf { it.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
+            require(sequences.all { it.answerStart in 1 until it.tokens.size }) {
+                "Не удалось выделить ответ в обучающих данных."
+            }
+            require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
 
             val vocab = CharacterTokens.alphabet.size
             val random = Random.Default
@@ -280,7 +280,6 @@ class CharacterLanguageModel private constructor(
                 equilibrium.indices.forEach { equilibrium[it] = equilibrium[it].coerceIn(-10.0, 10.0) }
             }
 
-            val answerMarker = CharacterTokens.encode("\nответ:")
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             val blockSize = if (zeroTarget) 10_000 else 100
@@ -299,7 +298,9 @@ class CharacterLanguageModel private constructor(
                     var correct = 0
                     var count = 0
                     var stopRequested = false
-                    for (sequence in sequences.shuffled(random)) {
+                    for (trainingSequence in sequences.shuffled(random)) {
+                        val sequence = trainingSequence.tokens
+                        val answerStart = trainingSequence.answerStart
                         if (shouldStop()) {
                             stopRequested = true
                             break
@@ -307,10 +308,6 @@ class CharacterLanguageModel private constructor(
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
                         val probs = Array(sequence.size) { DoubleArray(vocab) }
                         val gates = Array(sequence.size) { DoubleArray(hiddenSize) }
-                        val answerStart = (0..(sequence.size - answerMarker.size).coerceAtLeast(0))
-                            .lastOrNull { start -> start + answerMarker.size <= sequence.size &&
-                                answerMarker.indices.all { offset -> sequence[start + offset] == answerMarker[offset] } }
-                            ?.plus(answerMarker.size) ?: 0
                         for (t in 1 until sequence.size) {
                             val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val (h, p) = run {
