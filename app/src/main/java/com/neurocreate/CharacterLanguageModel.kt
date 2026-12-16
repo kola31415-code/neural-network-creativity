@@ -439,17 +439,22 @@ class CharacterLanguageModel private constructor(
                     if (count == 0) {
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
-                    // Evaluate using one consistent, fully updated set of weights.
-                    val evaluated = evaluateAfterEpoch()
-                    finalLoss = evaluated.first
-                    finalError = evaluated.second
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                     if (stopRequested || shouldStop()) {
+                        // Evaluate the partially completed epoch before returning the model.
+                        val evaluated = evaluateAfterEpoch()
+                        finalLoss = evaluated.first
+                        finalError = evaluated.second
                         history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                         onProgress(epoch, finalLoss, finalError)
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
                 }
+                // Evaluate once per block, using one consistent set of updated weights.
+                // This avoids doubling the cost of every individual epoch on mobile.
+                val evaluated = evaluateAfterEpoch()
+                finalLoss = evaluated.first
+                finalError = evaluated.second
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
