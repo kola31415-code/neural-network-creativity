@@ -43,7 +43,7 @@ class LiquidTimeConstantLayer(
         return 1.0 / (1.0 + exp(-x))
     }
 
-    data class StepCache internal constructor(
+    class StepCache internal constructor(
         val input: DoubleArray,
         val previousState: DoubleArray,
         val gates: DoubleArray,
