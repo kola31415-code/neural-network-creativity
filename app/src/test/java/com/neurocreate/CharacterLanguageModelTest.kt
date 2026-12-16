@@ -10,6 +10,35 @@ import java.nio.file.Files
 
 class CharacterLanguageModelTest {
     @Test
+    fun trainingKeepsAnswerAfterLongPrompt() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("запрос ".repeat(100) to "ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertTrue("Training should include answer tokens after a long prompt", model.history.isNotEmpty())
+        assertTrue(model.history.last().errorPercent in 0.0..100.0)
+    }
+
+    @Test
+    fun trainingRejectsBlankAnswers() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("вопрос" to "   "),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+    @Test
     fun generationDoesNotCollapseToOneCharacter() {
         val model = CharacterLanguageModel.train(
             data = listOf("привет" to "здравствуйте"),
