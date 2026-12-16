@@ -91,6 +91,10 @@ private fun ChatFirstApp(directory: String) {
     var generating by remember { mutableStateOf(false) }
     var benchmarking by remember { mutableStateOf(false) }
     var benchmarkReport by remember { mutableStateOf<String?>(null) }
+    var promptLabExpanded by remember { mutableStateOf(false) }
+    var generationTemperature by remember { mutableFloatStateOf(0.85f) }
+    var generationTopK by remember { mutableIntStateOf(16) }
+    var generationRepetitionPenalty by remember { mutableFloatStateOf(1.12f) }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
         background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
@@ -234,6 +238,39 @@ private fun ChatFirstApp(directory: String) {
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFF54D6C7))
+                    TextButton(onClick = { promptLabExpanded = !promptLabExpanded }) {
+                        Text(if (promptLabExpanded) "Скрыть Prompt Lab" else "Открыть Prompt Lab · параметры генерации")
+                    }
+                    if (promptLabExpanded) {
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Temperature: ${"%.2f".format(generationTemperature)}")
+                                Slider(
+                                    value = generationTemperature,
+                                    onValueChange = { generationTemperature = it },
+                                    valueRange = 0.1f..2.0f
+                                )
+                                Text("Top-K: $generationTopK")
+                                Slider(
+                                    value = generationTopK.toFloat(),
+                                    onValueChange = { generationTopK = it.toInt().coerceIn(1, CharacterTokens.alphabet.size) },
+                                    valueRange = 1f..CharacterTokens.alphabet.size.toFloat(),
+                                    steps = (CharacterTokens.alphabet.size - 2).coerceAtLeast(0)
+                                )
+                                Text("Штраф повторов: ${"%.2f".format(generationRepetitionPenalty)}")
+                                Slider(
+                                    value = generationRepetitionPenalty,
+                                    onValueChange = { generationRepetitionPenalty = it },
+                                    valueRange = 1.0f..2.0f
+                                )
+                                TextButton(onClick = {
+                                    generationTemperature = 0.85f
+                                    generationTopK = 16
+                                    generationRepetitionPenalty = 1.12f
+                                }) { Text("Сбросить параметры") }
+                            }
+                        }
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(messages) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.user) Arrangement.End else Arrangement.Start) {
@@ -278,7 +315,7 @@ private fun ChatFirstApp(directory: String) {
                                 scope.launch {
                                     try {
                                         val contextualPrompt = DialogueContext.build(messages.map { it.user to it.text }, text)
-                                        val response = withContext(Dispatchers.Default) { model.generate(contextualPrompt, 160) }
+                                        val response = withContext(Dispatchers.Default) { model.generate(contextualPrompt, 160, temperature = generationTemperature.toDouble(), topK = generationTopK, repetitionPenalty = generationRepetitionPenalty.toDouble()) }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
                                     } catch (_: Exception) {
                                         messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
