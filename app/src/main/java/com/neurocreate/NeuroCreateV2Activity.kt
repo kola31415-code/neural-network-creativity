@@ -83,7 +83,12 @@ private fun ChatFirstApp(directory: String) {
     var error by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf(emptyList<StoredCharacterModel>()) }
     LaunchedEffect(Unit) {
-        models = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) }
+        try {
+            models = withContext(Dispatchers.IO) { store.list() }
+            error = null
+        } catch (e: Exception) {
+            error = e.message ?: "Не удалось прочитать хранилище моделей."
+        }
     }
     var active by remember { mutableStateOf<StoredCharacterModel?>(null) }
     var chatInput by remember { mutableStateOf("") }
@@ -261,7 +266,8 @@ private fun ChatFirstApp(directory: String) {
                 2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
                     Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
-                    if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (models.isEmpty() && error == null) Text("Пока нет сохранённых моделей.")
                     models.forEach { model ->
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -296,7 +302,16 @@ private fun ChatFirstApp(directory: String) {
                             }
                         }
                     }
-                    Button(onClick = { scope.launch { models = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) } } }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
+                    Button(onClick = {
+                        scope.launch {
+                            try {
+                                models = withContext(Dispatchers.IO) { store.list() }
+                                error = null
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось обновить список моделей."
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
                 }
                 else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
