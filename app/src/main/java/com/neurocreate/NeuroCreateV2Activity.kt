@@ -247,8 +247,10 @@ private fun ChatFirstApp(directory: String) {
                                 val model = requireNotNull(active?.model) { "Сначала открой модель." }
                                 scope.launch {
                                     try {
-                                        val contextualPrompt = DialogueContext.build(messages.map { it.user to it.text }, text)
-                                        val response = withContext(Dispatchers.Default) { model.generate(contextualPrompt, 160) }
+                                        // The model is trained on plain question text wrapped internally
+                                        // as "вопрос: ...\\nответ:". Do not prepend chat-role/history
+                                        // text here: that creates an input format it has never learned.
+                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160) }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
                                     } catch (_: Exception) {
                                         messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
