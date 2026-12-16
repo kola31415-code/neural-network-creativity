@@ -229,12 +229,7 @@ private fun CnnImageLab(directory: File) {
                     val model = activeModel ?: kotlin.error("Сначала загрузи или обучи модель.")
                     val views = readImageViews(uri)
                     val predicted = withContext(Dispatchers.Default) {
-                        val combined = DoubleArray(model.config.classes)
-                        views.forEach { pixels ->
-                            val probabilities = model.probabilities(CnnImage(pixels))
-                            for (index in combined.indices) combined[index] += probabilities[index]
-                        }
-                        combined.indices.maxByOrNull { combined[it] } ?: 0
+                        model.predictViews(views.map { CnnImage(it) })
                     }
                     status = "Результат: ${activeLabels.getOrNull(predicted) ?: "Класс $predicted"} (класс ${predicted + 1})."
                     error = null
