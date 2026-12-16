@@ -22,7 +22,7 @@ object CharacterTokens {
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
-    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900)}\\nответ:"
+    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900)}\nответ:"
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
@@ -69,7 +69,7 @@ class CharacterLanguageModel private constructor(
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
         require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
-        val prefix = CharacterTokens.encode("вопрос: ${prompt.take(1_900)}\nответ:")
+        val prefix = CharacterTokens.encode(CharacterTokens.questionPrompt(prompt))
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
         var lastToken = prefix.last()
@@ -202,7 +202,7 @@ class CharacterLanguageModel private constructor(
             // 1,900-character prompt, while answer length is bounded to keep memory predictable.
             val sequences = data.map { (question, answer) ->
                 require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
-                val promptIds = CharacterTokens.encode("вопрос: ${question.take(1_900)}\nответ:")
+                val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
                 val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
