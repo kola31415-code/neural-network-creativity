@@ -22,9 +22,12 @@ object CharacterTokens {
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
+    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900)}\nответ:"
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
+
+private data class LanguageTrainingSequence(val tokens: IntArray, val answerStart: Int)
 
 class CharacterLanguageModel private constructor(
     private val hiddenSize: Int,
@@ -67,7 +70,7 @@ class CharacterLanguageModel private constructor(
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
         require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
-        val prefix = CharacterTokens.encode("вопрос: ${prompt.take(1_900)}\nответ:")
+        val prefix = CharacterTokens.encode(CharacterTokens.questionPrompt(prompt))
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
         var lastToken = prefix.last()
@@ -77,7 +80,14 @@ class CharacterLanguageModel private constructor(
 
         repeat(maxChars.coerceIn(1, 500)) {
             val (nextState, probabilities) = step(lastToken, state)
-            val next = sampleToken(probabilities, recentTokens, temperature, topK, repetitionPenalty, random)
+            // Do not allow an immediate end marker: short random fragments are not useful answers.
+            val samplingProbabilities = probabilities.copyOf()
+            // Prevent the learned line-ending token from truncating every reply
+            // after three characters. Require a minimum useful response length first.
+            if (result.length < MIN_GENERATED_CHARS) {
+                samplingProbabilities[CharacterTokens.id('\n')] = 0.0
+            }
+            val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
             val ch = CharacterTokens.alphabet[next]
             if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
             result.append(ch)
@@ -172,6 +182,7 @@ class CharacterLanguageModel private constructor(
         private const val MAGIC = 0x4E435233
         private const val LEGACY_MAGIC = 0x4E435232
         private const val MAX_FILE_SIZE = 16L * 1024 * 1024
+        private const val MIN_GENERATED_CHARS = 12
 
         fun train(
             data: List<Pair<String, String>>,
@@ -189,12 +200,19 @@ class CharacterLanguageModel private constructor(
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
             require(targetErrorPercent.isFinite() && targetErrorPercent in 0.0..100.0)
             require(cooldownMillis in 0L..100L)
-            val sequences = data.map { (q, a) ->
-                val ids = CharacterTokens.encode("вопрос: $q\nответ:") + CharacterTokens.encode(a + "\n")
-                ids.take(512).toIntArray()
-            }.filter { it.size >= 3 }
+            // Keep the full prompt and answer together. The generation path accepts the same
+            // 1,900-character prompt, while answer length is bounded to keep memory predictable.
+            val sequences = data.map { (question, answer) ->
+                require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
+                val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
+                val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
+                LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
+            }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
-            require(sequences.sumOf { it.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
+            require(sequences.all { it.answerStart in 1 until it.tokens.size }) {
+                "Не удалось выделить ответ в обучающих данных."
+            }
+            require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
 
             val vocab = CharacterTokens.alphabet.size
             val random = Random.Default
@@ -267,10 +285,51 @@ class CharacterLanguageModel private constructor(
                 equilibrium.indices.forEach { equilibrium[it] = equilibrium[it].coerceIn(-10.0, 10.0) }
             }
 
+            // Measure the complete dataset after all parameter updates for the epoch.
+            // The previous metric mixed predictions from different intermediate weights,
+            // making the stopping check noisy and misleading.
+            fun evaluateAfterEpoch(): Pair<Double, Double> {
+                var lossTotal = 0.0
+                var correctTotal = 0
+                var tokenTotal = 0
+                for (trainingSequence in sequences) {
+                    val sequence = trainingSequence.tokens
+                    val answerStart = trainingSequence.answerStart
+                    var state = DoubleArray(hiddenSize)
+                    for (t in 1 until sequence.size) {
+                        val hidden = DoubleArray(hiddenSize) { j ->
+                            val z = bh[j] + wx[j][sequence[t - 1]] + dotProduct(wh[j], state)
+                            if (!useLiquidLayer) tanh(z) else {
+                                val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
+                                state[j] + 0.1 * (-state[j] / tau[j] + gate * (equilibrium[j] - state[j]))
+                            }
+                        }
+                        val logits = DoubleArray(vocab) { j -> by[j] + dotProduct(wy[j], hidden) }
+                        val maxLogit = logits.maxOrNull() ?: 0.0
+                        val expValues = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
+                        val total = expValues.sum().coerceAtLeast(1e-300)
+                        val probabilities = DoubleArray(vocab) { expValues[it] / total }
+                        if (t >= answerStart) {
+                            val target = sequence[t]
+                            lossTotal -= ln(probabilities[target].coerceAtLeast(1e-12))
+                            if (probabilities.indices.maxByOrNull { probabilities[it] } == target) correctTotal++
+                            tokenTotal++
+                        }
+                        state = hidden
+                    }
+                }
+                if (tokenTotal == 0) return Double.POSITIVE_INFINITY to 100.0
+                return (lossTotal / tokenTotal) to (100.0 * (1.0 - correctTotal.toDouble() / tokenTotal))
+            }
+
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
-            val blockSize = if (zeroTarget) 10_000 else 100
-            val maxBlocks = if (zeroTarget) 6 else Int.MAX_VALUE
+            // For a zero target, run 10,000 epochs per evaluation round and repeat
+            // only if the measured answer-token error is still above 0.1%.
+            // The six-round ceiling keeps the workload bounded on mobile devices.
+            val blockSize = if (zeroTarget) 1_000 else 100
+            val maxEpochs = if (zeroTarget) 60_000 else 5_000
+            val maxBlocks = (maxEpochs + blockSize - 1) / blockSize
             var epoch = 0
             var finalLoss = Double.POSITIVE_INFINITY
             var finalError = 100.0
@@ -283,7 +342,9 @@ class CharacterLanguageModel private constructor(
                     var correct = 0
                     var count = 0
                     var stopRequested = false
-                    for (sequence in sequences.shuffled(random)) {
+                    for (trainingSequence in sequences.shuffled(random)) {
+                        val sequence = trainingSequence.tokens
+                        val answerStart = trainingSequence.answerStart
                         if (shouldStop()) {
                             stopRequested = true
                             break
@@ -312,9 +373,11 @@ class CharacterLanguageModel private constructor(
                             }
                             states[t] = h; probs[t] = p
                             val target = sequence[t]
-                            lossSum -= ln(p[target].coerceAtLeast(1e-12))
-                            if (p.indices.maxByOrNull { p[it] } == target) correct++
-                            count++
+                            if (t >= answerStart) {
+                                lossSum -= ln(p[target].coerceAtLeast(1e-12))
+                                if (p.indices.maxByOrNull { p[it] } == target) correct++
+                                count++
+                            }
                         }
 
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
@@ -327,7 +390,13 @@ class CharacterLanguageModel private constructor(
                         var future = DoubleArray(hiddenSize)
                         for (t in sequence.lastIndex downTo 1) {
                             val target = sequence[t]
-                            val dlogits = DoubleArray(vocab) { j -> probs[t][j] - if (j == target) 1.0 else 0.0 }
+                            // Prompt tokens build the recurrent context, but only answer tokens
+                            // contribute a supervised loss. Gradients still flow backward through
+                            // prompt states via 'future'.
+                            val isAnswerToken = t >= answerStart
+                            val dlogits = DoubleArray(vocab) { j ->
+                                if (!isAnswerToken) 0.0 else probs[t][j] - if (j == target) 1.0 else 0.0
+                            }
                             for (j in 0 until vocab) {
                                 gby[j] += dlogits[j]
                                 for (k in 0 until hiddenSize) gwy[j][k] += dlogits[j] * states[t][k]
@@ -356,7 +425,8 @@ class CharacterLanguageModel private constructor(
                                 recurrentGradient + if (useLiquidLayer) dh[k] * (1.0 - 0.1 / tau[k] - 0.1 * gates[t][k]) else 0.0
                             }
                         }
-                        val scale = 1.0 / (sequence.size - 1)
+                        val answerTokenCount = sequence.size - answerStart
+                        val scale = 1.0 / answerTokenCount
                         val grads = mutableListOf<DoubleArray>()
                         gwx.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         gwh.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
@@ -372,21 +442,29 @@ class CharacterLanguageModel private constructor(
                     if (count == 0) {
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
-                    finalLoss = lossSum / count
-                    finalError = 100.0 * (1.0 - correct.toDouble() / count)
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                     if (stopRequested || shouldStop()) {
+                        // Evaluate the partially completed epoch before returning the model.
+                        val evaluated = evaluateAfterEpoch()
+                        finalLoss = evaluated.first
+                        finalError = evaluated.second
                         history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                         onProgress(epoch, finalLoss, finalError)
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
                 }
+                // Evaluate once per block, using one consistent set of updated weights.
+                // This avoids doubling the cost of every individual epoch on mobile.
+                val evaluated = evaluateAfterEpoch()
+                finalLoss = evaluated.first
+                finalError = evaluated.second
                 blocks++
                 history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                 onProgress(epoch, finalLoss, finalError)
                 val stopThreshold = if (zeroTarget) 0.1 else targetErrorPercent
-                if (finalError <= stopThreshold) break
-                if (zeroTarget && blocks >= 6) break
+                val isEvaluationRound = !zeroTarget || blocks % 10 == 0
+                if (isEvaluationRound && finalError <= stopThreshold) break
+                if (zeroTarget && blocks >= 60) break
             }
             return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
         }
