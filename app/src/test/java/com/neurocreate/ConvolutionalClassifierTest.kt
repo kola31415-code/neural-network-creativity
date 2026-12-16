@@ -1,6 +1,9 @@
 package com.neurocreate
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,4 +87,26 @@ class ConvolutionalClassifierTest {
 
         assertTrue(history.isEmpty())
     }
+
+    @Test
+    fun savedModelReloadsExactlyAndRejectsTrailingPayload() {
+        val directory = Files.createTempDirectory("cnn-model-storage-test").toFile()
+        try {
+            val model = ConvolutionalClassifier(config())
+            val image = CnnImage(DoubleArray(12 * 12) { it / 144.0 }, 1)
+            val expected = model.probabilities(image)
+            val file = File(directory, "model.nccn")
+            model.save(file)
+            val loaded = ConvolutionalClassifier.load(file)
+            assertArrayEquals(expected, loaded.probabilities(image), 1e-12)
+
+            file.appendBytes(byteArrayOf(0x41, 0x42))
+            assertThrows(IllegalArgumentException::class.java) {
+                ConvolutionalClassifier.load(file)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
