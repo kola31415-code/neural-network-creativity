@@ -54,7 +54,7 @@ private fun ChatFirstApp(directory: String) {
     val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
     var useLiquidLayer by remember { mutableStateOf(true) }
-    var economyMode by remember { mutableStateOf(true) }
+    val economyMode = true
     val thermalStatus = remember { mutableIntStateOf(-1) }
     val thermalStatusCode = remember { AtomicInteger(-1) }
     DisposableEffect(context) {
@@ -97,7 +97,7 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Нейро Криэйт") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные", "CNN").forEachIndexed { i, label ->
+                    listOf("Обучение", "Чат", "Модели", "Данные", "Мультимедиа").forEachIndexed { i, label ->
                         val cnnDestination = i == 4
                         NavigationBarItem(
                             selected = !cnnDestination && tab == i,
@@ -150,23 +150,16 @@ private fun ChatFirstApp(directory: String) {
                         Switch(checked = useLiquidLayer, onCheckedChange = { useLiquidLayer = it })
                     }
                     Text(if (useLiquidLayer) "LTC включён: градиенты проходят через время, tau и равновесное состояние обучаются вместе с весами." else "Используется обычный tanh-RNN.")
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Экономный режим", style = MaterialTheme.typography.titleMedium)
-                            Text("Низкий приоритет CPU и паузы при повышении температуры. Обучение медленнее, нагрузка мягче.", style = MaterialTheme.typography.bodySmall)
-                            Text("Тепловой статус: " + when (thermalStatus.intValue) {
-                                PowerManager.THERMAL_STATUS_NONE -> "нормальный"
-                                PowerManager.THERMAL_STATUS_LIGHT -> "лёгкий нагрев"
-                                PowerManager.THERMAL_STATUS_MODERATE -> "умеренный нагрев"
-                                PowerManager.THERMAL_STATUS_SEVERE -> "сильный нагрев"
-                                PowerManager.THERMAL_STATUS_CRITICAL -> "критический"
-                                PowerManager.THERMAL_STATUS_EMERGENCY -> "аварийный"
-                                PowerManager.THERMAL_STATUS_SHUTDOWN -> "защита отключения"
-                                else -> "недоступен на этом Android"
-                            }, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(checked = economyMode, onCheckedChange = { economyMode = it })
-                    }
+                    Text("Экономный режим включён постоянно. Нагрузка автоматически снижается при нагреве. Тепловой статус: " + when (thermalStatus.intValue) {
+                        PowerManager.THERMAL_STATUS_NONE -> "нормальный"
+                        PowerManager.THERMAL_STATUS_LIGHT -> "лёгкий нагрев"
+                        PowerManager.THERMAL_STATUS_MODERATE -> "умеренный нагрев"
+                        PowerManager.THERMAL_STATUS_SEVERE -> "сильный нагрев"
+                        PowerManager.THERMAL_STATUS_CRITICAL -> "критический"
+                        PowerManager.THERMAL_STATUS_EMERGENCY -> "аварийный"
+                        PowerManager.THERMAL_STATUS_SHUTDOWN -> "защита отключения"
+                        else -> "недоступен на этом Android"
+                    }, style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть конструктор сети по слоям (MLP)")
                     }
@@ -187,7 +180,7 @@ private fun ChatFirstApp(directory: String) {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
                                     val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
-                                    if (economyMode) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                                     try {
                                         CharacterLanguageModel.train(
                                             data, neuronCount!!, learningRate!!, optimizer, target!!,
@@ -196,7 +189,7 @@ private fun ChatFirstApp(directory: String) {
                                                 scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                             },
                                             shouldStop = { stopSignal.get() },
-                                            cooldownMillis = if (economyMode) 8L else 0L,
+                                            cooldownMillis = 8L,
                                             thermalCooldownMillis = {
                                                 when (thermalStatusCode.get()) {
                                                     PowerManager.THERMAL_STATUS_MODERATE -> 12L
