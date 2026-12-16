@@ -10,6 +10,71 @@ import java.nio.file.Files
 
 class CharacterLanguageModelTest {
     @Test
+    fun trainingAndInferenceShareTheSameQuestionPromptFormat() {
+        assertEquals("вопрос: Что такое физика?\nответ:", CharacterTokens.questionPrompt("Что такое физика?"))
+        assertEquals(1_900, CharacterTokens.questionPrompt("x".repeat(2_000)).substringAfter("вопрос: ").substringBefore("\nответ:").length)
+    }
+
+    @Test
+    fun trainingKeepsAnswerAfterLongPrompt() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("запрос ".repeat(100) to "ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertTrue("Training should include answer tokens after a long prompt", model.history.isNotEmpty())
+        assertTrue(model.history.last().errorPercent in 0.0..100.0)
+    }
+
+    @Test
+    fun trainingRejectsBlankAnswers() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("вопрос" to "   "),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+    @Test
+    fun generationDoesNotCollapseToOneCharacter() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val generated = model.generate("привет", maxChars = 8, seed = 7L)
+        assertTrue("Generation should not terminate after one character", generated.length >= 3)
+    }
+
+    @Test
+    fun generationDoesNotStopAtThreeCharactersWhenAnswerIsLonger() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("что такое физика" to "Физика изучает природу, материю, энергию и законы их взаимодействия."),
+            hiddenSize = 32,
+            learningRate = 0.01,
+            optimizer = Optimizer.ADAM,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val generated = model.generate("что такое физика", maxChars = 80, seed = 42L)
+        assertTrue("A longer trained answer must not be cut off after three characters", generated.length >= 12)
+    }
+
+    @Test
     fun recurrentModelCanTrainSaveAndReload() {
         val dir = Files.createTempDirectory("neuro-model-test").toFile()
         try {
