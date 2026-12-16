@@ -64,6 +64,21 @@ class ConvolutionalClassifierTest {
     }
 
     @Test
+    fun multiViewPredictionMatchesAverageClassProbabilities() {
+        val model = ConvolutionalClassifier(config())
+        val first = CnnImage(DoubleArray(12 * 12) { if (it % 12 < 6) 1.0 else 0.0 })
+        val second = CnnImage(DoubleArray(12 * 12) { if (it / 12 < 6) 1.0 else 0.0 })
+        val expected = model.probabilities(first).zip(model.probabilities(second))
+            .map { (a, b) -> a + b }
+        val expectedClass = expected.indices.maxByOrNull { expected[it] } ?: 0
+
+        assertEquals(expectedClass, model.predictViews(listOf(first, second)))
+        assertThrows(IllegalArgumentException::class.java) {
+            model.predictViews(emptyList())
+        }
+    }
+
+    @Test
     fun rejectsWrongTensorShapeAndUnnormalizedPixels() {
         val model = ConvolutionalClassifier(config())
         assertThrows(IllegalArgumentException::class.java) {
