@@ -429,48 +429,90 @@ class CharacterLanguageModel private constructor(
     }
 }
 
-data class StoredCharacterModel(val name: String, val fileName: String, val tokenCount: Int, internal val model: CharacterLanguageModel)
+data class StoredCharacterModel(
+    val name: String,
+    val fileName: String,
+    val tokenCount: Int,
+    internal val model: CharacterLanguageModel? = null
+)
 
 class CharacterModelStore(private val directory: File) {
-    init { if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.") }
+    init {
+        if (!directory.exists() && !directory.mkdirs()) error("Не удалось создать папку моделей.")
+        require(directory.isDirectory) { "Путь хранилища моделей не является папкой." }
+    }
 
     fun save(name: String, model: CharacterLanguageModel): StoredCharacterModel {
+        val safeName = name.trim().take(48)
+        require(safeName.isNotEmpty()) { "Название модели не может быть пустым." }
         val fileName = "model_" + java.util.UUID.randomUUID().toString().replace("-", "") + ".ncr"
         val file = File(directory, fileName)
         model.save(file)
         val meta = File(directory, "$fileName.name")
         val tempMeta = File(directory, "$fileName.name.tmp")
-        tempMeta.writeText(name.take(48))
-        if (meta.exists()) meta.delete()
-        if (!tempMeta.renameTo(meta)) {
+        try {
+            tempMeta.writeText(safeName, Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    tempMeta.toPath(), meta.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: Exception) {
             file.delete()
-            error("Не удалось сохранить название модели.")
+            throw IllegalStateException("Не удалось сохранить название модели.", e)
+        } finally {
+            if (tempMeta.exists()) tempMeta.delete()
         }
-        return StoredCharacterModel(name.take(48), fileName, CharacterTokens.alphabet.size, model)
+        return StoredCharacterModel(safeName, fileName, CharacterTokens.alphabet.size, model)
     }
 
-    fun list(): List<StoredCharacterModel> = directory.listFiles { f ->
-        f.name.matches(Regex("model_[a-f0-9]{32}\\.ncr"))
+    // Listing reads only bounded metadata. Neural weights are loaded only when a model is opened.
+    fun list(): List<StoredCharacterModel> = directory.listFiles { file ->
+        file.name.matches(FILE_PATTERN)
     }?.mapNotNull { file ->
         runCatching {
+            require(file.isFile && file.length() in 64L..MAX_MODEL_FILE_SIZE)
+            require(file.canonicalFile.parentFile == directory.canonicalFile)
             val nameFile = File(directory, "${file.name}.name")
-            val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
-            StoredCharacterModel(name, file.name, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
+            val storedName = if (nameFile.isFile && nameFile.length() <= 256L) {
+                nameFile.readText(Charsets.UTF_8).trim().take(48)
+            } else ""
+            StoredCharacterModel(
+                storedName.ifBlank { file.nameWithoutExtension },
+                file.name,
+                CharacterTokens.alphabet.size
+            )
         }.getOrNull()
     }?.sortedBy { it.name.lowercase() } ?: emptyList()
 
     fun load(fileName: String): StoredCharacterModel {
-        require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr"))) { "Недопустимое имя файла модели." }
+        require(fileName.matches(FILE_PATTERN)) { "Недопустимое имя файла модели." }
         val file = File(directory, fileName)
         require(file.isFile && file.canonicalFile.parentFile == directory.canonicalFile) { "Модель не найдена." }
         val nameFile = File(directory, "$fileName.name")
-        val name = if (nameFile.isFile && nameFile.length() <= 256) nameFile.readText().take(48) else file.nameWithoutExtension
-        return StoredCharacterModel(name, fileName, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
+        val name = if (nameFile.isFile && nameFile.length() <= 256L) {
+            nameFile.readText(Charsets.UTF_8).trim().take(48)
+        } else file.nameWithoutExtension
+        return StoredCharacterModel(name.ifBlank { file.nameWithoutExtension }, fileName, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
     }
 
     fun delete(fileName: String) {
-        require(fileName.matches(Regex("model_[a-f0-9]{32}\\.ncr")))
-        File(directory, fileName).delete()
+        require(fileName.matches(FILE_PATTERN)) { "Недопустимое имя файла модели." }
+        val file = File(directory, fileName)
+        require(!file.exists() || file.canonicalFile.parentFile == directory.canonicalFile)
+        if (file.exists() && !file.delete()) error("Не удалось удалить модель.")
         File(directory, "$fileName.name").delete()
+    }
+
+    companion object {
+        private const val MAX_MODEL_FILE_SIZE = 16L * 1024L * 1024L
+        private val FILE_PATTERN = Regex("model_[a-f0-9]{32}\\.ncr")
     }
 }
