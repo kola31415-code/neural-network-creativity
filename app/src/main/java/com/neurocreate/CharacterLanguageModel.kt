@@ -282,6 +282,43 @@ class CharacterLanguageModel private constructor(
                 equilibrium.indices.forEach { equilibrium[it] = equilibrium[it].coerceIn(-10.0, 10.0) }
             }
 
+            // Measure the complete dataset after all parameter updates for the epoch.
+            // The previous metric mixed predictions from different intermediate weights,
+            // making the stopping check noisy and misleading.
+            fun evaluateAfterEpoch(): Pair<Double, Double> {
+                var lossTotal = 0.0
+                var correctTotal = 0
+                var tokenTotal = 0
+                for (trainingSequence in sequences) {
+                    val sequence = trainingSequence.tokens
+                    val answerStart = trainingSequence.answerStart
+                    var state = DoubleArray(hiddenSize)
+                    for (t in 1 until sequence.size) {
+                        val hidden = DoubleArray(hiddenSize) { j ->
+                            val z = bh[j] + wx[j][sequence[t - 1]] + dotProduct(wh[j], state)
+                            if (!useLiquidLayer) tanh(z) else {
+                                val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
+                                state[j] + 0.1 * (-state[j] / tau[j] + gate * (equilibrium[j] - state[j]))
+                            }
+                        }
+                        val logits = DoubleArray(vocab) { j -> by[j] + dotProduct(wy[j], hidden) }
+                        val maxLogit = logits.maxOrNull() ?: 0.0
+                        val expValues = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
+                        val total = expValues.sum().coerceAtLeast(1e-300)
+                        val probabilities = DoubleArray(vocab) { expValues[it] / total }
+                        if (t >= answerStart) {
+                            val target = sequence[t]
+                            lossTotal -= ln(probabilities[target].coerceAtLeast(1e-12))
+                            if (probabilities.indices.maxByOrNull { probabilities[it] } == target) correctTotal++
+                            tokenTotal++
+                        }
+                        state = hidden
+                    }
+                }
+                if (tokenTotal == 0) return Double.POSITIVE_INFINITY to 100.0
+                return (lossTotal / tokenTotal) to (100.0 * (1.0 - correctTotal.toDouble() / tokenTotal))
+            }
+
             val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             // For a zero target, run 10,000 epochs per evaluation round and repeat
@@ -402,8 +439,10 @@ class CharacterLanguageModel private constructor(
                     if (count == 0) {
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
-                    finalLoss = lossSum / count
-                    finalError = 100.0 * (1.0 - correct.toDouble() / count)
+                    // Evaluate using one consistent, fully updated set of weights.
+                    val evaluated = evaluateAfterEpoch()
+                    finalLoss = evaluated.first
+                    finalError = evaluated.second
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                     if (stopRequested || shouldStop()) {
                         history += LanguageTrainingPoint(epoch, finalLoss, finalError)
