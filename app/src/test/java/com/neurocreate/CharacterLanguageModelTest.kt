@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.nio.file.Files
 
@@ -26,7 +27,9 @@ class CharacterLanguageModelTest {
             val listed = store.list()
             assertEquals(1, listed.size)
             assertEquals("Тестовая сеть", listed.first().name)
+            assertNull("Model weights should be loaded only when the user opens a model", listed.first().model)
             val loaded = store.load(saved.fileName)
+            assertTrue(loaded.model != null)
             assertTrue(loaded.model.usesLiquidLayer)
             assertFalse(loaded.model.generate("привет", 12).contains("\u0000"))
             store.delete(saved.fileName)
