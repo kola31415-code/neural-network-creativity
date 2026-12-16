@@ -373,7 +373,7 @@ private fun <T : Enum<T>> EnumDropdown(
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
-            modifier = Modifier.menuAnchor().fillMaxWidth()
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
