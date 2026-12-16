@@ -22,6 +22,7 @@ object CharacterTokens {
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
+    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900)}\\nответ:"
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
