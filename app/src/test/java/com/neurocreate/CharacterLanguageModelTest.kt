@@ -105,6 +105,60 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun trainingRejectsConflictingAnswersForSamePrompt() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("Столица Франции" to "Париж", "столица франции" to "Лион"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.ADAM,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+
+    @Test
+    fun heldOutEvaluationReturnsBoundedMetricsWithoutChangingTrainingHistory() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("вопрос один" to "ответ один"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.ADAM,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        val originalHistory = model.history.toList()
+        val report = model.evaluate(
+            listOf("проверочный вопрос" to "проверочный ответ", "ещё вопрос" to "ещё ответ")
+        )
+
+        assertEquals(2, report.examples)
+        assertTrue(report.tokens > 0)
+        assertTrue(report.meanLoss.isFinite() && report.meanLoss >= 0.0)
+        assertTrue(report.tokenAccuracyPercent in 0.0..100.0)
+        assertTrue(report.exactAnswerAccuracyPercent in 0.0..100.0)
+        assertEquals(originalHistory, model.history)
+    }
+
+    @Test
+    fun heldOutEvaluationRejectsEmptyDatasetAndBlankRows() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("вопрос" to "ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertThrows(IllegalArgumentException::class.java) { model.evaluate(emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { model.evaluate(listOf(" " to "ответ")) }
+    }
+
+    @Test
     fun recurrentModelCanTrainSaveAndReload() {
         val dir = Files.createTempDirectory("neuro-model-test").toFile()
         try {
