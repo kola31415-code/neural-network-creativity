@@ -31,6 +31,21 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun trainingRejectsBlankQuestions() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("   " to "ответ"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.ADAM,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+
+    @Test
     fun trainingRejectsBlankAnswers() {
         assertThrows(IllegalArgumentException::class.java) {
             CharacterLanguageModel.train(
