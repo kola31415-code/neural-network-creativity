@@ -117,8 +117,11 @@ class CharacterLanguageModel private constructor(
             } else {
                 generatedIds += next
                 val decoded = tokenizer.decode(generatedIds.toIntArray())
-                if (decoded.indexOf('\uFFFD') < 0 && decoded.length > result.length) {
-                    val added = decoded.substring(result.length)
+                // Keep only complete UTF-8 sequences at the end; malformed bytes inside a
+                // generated stream become spaces instead of suppressing the whole response.
+                val completeDecoded = decoded.trimEnd('\uFFFD').replace('\uFFFD', ' ')
+                if (completeDecoded.length > result.length) {
+                    val added = completeDecoded.substring(result.length)
                     result.append(added)
                     added.forEach { onToken?.invoke(it) }
                 }
