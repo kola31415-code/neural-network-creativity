@@ -1,0 +1,158 @@
+package com.neurocreate
+
+import java.io.DataInput
+import java.io.DataOutput
+import java.nio.charset.StandardCharsets
+
+/**
+ * Deterministic byte-level BPE tokenizer.
+ *
+ * IDs 0..3 are reserved (PAD, UNK, BOS, EOS), IDs 4..259 are raw UTF-8 bytes,
+ * and learned merges start at 260. Byte fallback means every Unicode string
+ * remains representable even when it was absent from the training corpus.
+ */
+class BpeTokenizer private constructor(
+    private val merges: List<Pair<Int, Int>>,
+    private val legacyAlphabet: String? = null
+) {
+    val vocabSize: Int
+        get() = if (legacyAlphabet != null) legacyAlphabet.length else BASE_VOCAB_SIZE + merges.size
+
+    private val legacyIds by lazy {
+        legacyAlphabet?.withIndex()?.associate { it.value to it.index }.orEmpty()
+    }
+
+    fun encode(text: String): IntArray {
+        if (legacyAlphabet != null) {
+            return text.lowercase().map { legacyIds[it] ?: (legacyIds[' '] ?: 0) }.toIntArray()
+        }
+        val ids = text.toByteArray(StandardCharsets.UTF_8).map { (it.toInt() and 0xff) + BYTE_OFFSET }.toMutableList()
+        for ((mergeIndex, pair) in merges.withIndex()) {
+            val mergedId = BASE_VOCAB_SIZE + mergeIndex
+            var index = 0
+            while (index < ids.size - 1) {
+                if (ids[index] == pair.first && ids[index + 1] == pair.second) {
+                    ids[index] = mergedId
+                    ids.removeAt(index + 1)
+                } else {
+                    index++
+                }
+            }
+        }
+        return ids.toIntArray()
+    }
+
+    fun decode(ids: IntArray): String {
+        if (legacyAlphabet != null) {
+            return buildString {
+                ids.forEach { id -> if (id in legacyAlphabet.indices) append(legacyAlphabet[id]) }
+            }
+        }
+        val bytes = ArrayList<Byte>(ids.size * 2)
+        fun appendToken(id: Int) {
+            when {
+                id in BYTE_OFFSET until BASE_VOCAB_SIZE -> bytes += (id - BYTE_OFFSET).toByte()
+                id >= BASE_VOCAB_SIZE -> {
+                    val merge = merges.getOrNull(id - BASE_VOCAB_SIZE) ?: return
+                    appendToken(merge.first)
+                    appendToken(merge.second)
+                }
+                else -> Unit // Special tokens are not part of visible text.
+            }
+        }
+        ids.forEach(::appendToken)
+        return String(bytes.toByteArray(), StandardCharsets.UTF_8)
+    }
+
+    fun writeTo(output: DataOutput) {
+        if (legacyAlphabet != null) {
+            output.writeByte(0)
+            output.writeUTF(legacyAlphabet)
+        } else {
+            output.writeByte(1)
+            output.writeInt(merges.size)
+            merges.forEach { (left, right) ->
+                output.writeInt(left)
+                output.writeInt(right)
+            }
+        }
+    }
+
+    companion object {
+        const val PAD_ID = 0
+        const val UNK_ID = 1
+        const val BOS_ID = 2
+        const val EOS_ID = 3
+        const val BYTE_OFFSET = 4
+        const val BASE_VOCAB_SIZE = 260
+        const val DEFAULT_MAX_VOCAB = 512
+
+        fun train(
+            texts: List<String>,
+            maxVocabSize: Int = DEFAULT_MAX_VOCAB,
+            minPairFrequency: Int = 2
+        ): BpeTokenizer {
+            require(texts.isNotEmpty())
+            require(maxVocabSize in BASE_VOCAB_SIZE..2_048)
+            require(minPairFrequency >= 2)
+            val corpus = texts.map { text ->
+                text.toByteArray(StandardCharsets.UTF_8)
+                    .map { (it.toInt() and 0xff) + BYTE_OFFSET }
+                    .toMutableList()
+            }.toMutableList()
+            val learned = ArrayList<Pair<Int, Int>>(maxVocabSize - BASE_VOCAB_SIZE)
+            repeat(maxVocabSize - BASE_VOCAB_SIZE) {
+                val counts = HashMap<Long, Int>()
+                corpus.forEach { sequence ->
+                    for (i in 0 until sequence.lastIndex) {
+                        val key = pairKey(sequence[i], sequence[i + 1])
+                        counts[key] = (counts[key] ?: 0) + 1
+                    }
+                }
+                val best = counts.entries
+                    .asSequence()
+                    .filter { it.value >= minPairFrequency }
+                    .maxWithOrNull(compareBy<Map.Entry<Long, Int>> { it.value }.thenBy { -it.key })
+                    ?: return@repeat
+                val left = (best.key ushr 32).toInt()
+                val right = best.key.toInt()
+                val newId = BASE_VOCAB_SIZE + learned.size
+                learned += left to right
+                corpus.forEach { sequence ->
+                    var i = 0
+                    while (i < sequence.size - 1) {
+                        if (sequence[i] == left && sequence[i + 1] == right) {
+                            sequence[i] = newId
+                            sequence.removeAt(i + 1)
+                        } else i++
+                    }
+                }
+            }
+            return BpeTokenizer(learned)
+        }
+
+        fun readFrom(input: DataInput): BpeTokenizer = when (input.readUnsignedByte()) {
+            0 -> legacy(input.readUTF())
+            1 -> {
+                val count = input.readInt().also { require(it in 0..(2_048 - BASE_VOCAB_SIZE)) }
+                val merges = List(count) {
+                    val left = input.readInt()
+                    val right = input.readInt()
+                    require(left in 0 until BASE_VOCAB_SIZE + it && right in 0 until BASE_VOCAB_SIZE + it)
+                    left to right
+                }
+                BpeTokenizer(merges)
+            }
+            else -> throw IllegalArgumentException("Неизвестный тип токенизатора.")
+        }
+
+        /** Compatibility tokenizer for models saved before byte-level BPE. */
+        fun legacy(alphabet: String): BpeTokenizer {
+            require(alphabet.isNotEmpty() && alphabet.length <= 512)
+            return BpeTokenizer(emptyList(), alphabet)
+        }
+
+        private fun pairKey(left: Int, right: Int): Long =
+            (left.toLong() shl 32) or (right.toLong() and 0xffffffffL)
+    }
+}
