@@ -7,6 +7,29 @@ import org.junit.Test
 
 class NeuralEngineTest {
     @Test
+    fun csvHoldoutSplitIsDeterministicAndHasNoOverlap() {
+        val samples = (0 until 20).map { index ->
+            doubleArrayOf(index.toDouble()) to doubleArrayOf((index * 2).toDouble())
+        }
+        val first = splitTrainingValidation(samples)
+        val second = splitTrainingValidation(samples)
+        assertEquals(16, first.first.size)
+        assertEquals(4, first.second.size)
+        assertEquals(first.first.map { it.first[0] }, second.first.map { it.first[0] })
+        assertEquals(first.second.map { it.first[0] }, second.second.map { it.first[0] })
+        val trainingIds = first.first.map { it.first[0] }.toSet()
+        val validationIds = first.second.map { it.first[0] }.toSet()
+        assertTrue(trainingIds.intersect(validationIds).isEmpty())
+        assertEquals(20, trainingIds.size + validationIds.size)
+    }
+
+    @Test
+    fun csvHoldoutSplitRejectsSingleExample() {
+        assertThrows(IllegalArgumentException::class.java) {
+            splitTrainingValidation(listOf(doubleArrayOf(1.0) to doubleArrayOf(2.0)))
+        }
+    }
+    @Test
     fun everyOptimizerCanCompleteTraining() {
         Optimizer.entries.forEach { optimizer ->
             val network = DenseNetwork(
