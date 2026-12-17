@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +78,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var loss by remember { mutableDoubleStateOf(0.0) }
     var status by remember { mutableStateOf("Готово к обучению") }
     var isTraining by remember { mutableStateOf(false) }
+    val stopSignal = remember { AtomicBoolean(false) }
     var history by remember { mutableStateOf(emptyList<TrainingPoint>()) }
     var predictions by remember { mutableStateOf(emptyList<DoubleArray>()) }
     var expectedValues by remember { mutableStateOf(emptyList<DoubleArray>()) }
@@ -270,6 +272,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                             val activeScale = if (datasetName.startsWith("Калькулятор")) calculatorScale else 1.0
                             val calculatorMode = datasetName.startsWith("Калькулятор")
                             val config = TrainingConfig(validLayers, epochCount, learningRate, optimizer, activation)
+                            stopSignal.set(false)
                             isTraining = true
                             progress = 0
                             loss = 0.0
@@ -295,7 +298,8 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                                 }
                                             },
                                             validationSnapshot.map { it.first },
-                                            validationSnapshot.map { it.second }
+                                            validationSnapshot.map { it.second },
+                                            shouldStop = { stopSignal.get() }
                                         )
                                     }
                                     resultScale = activeScale
@@ -303,7 +307,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     history = result.history
                                     predictions = result.predictions
                                     expectedValues = result.expected
-                                    status = "Обучение завершено"
+                                    status = if (stopSignal.get()) "Обучение остановлено. Частичные результаты сохранены." else "Обучение завершено"
                                     page = 2
                                 } catch (e: Exception) {
                                     errorMessage = e.message ?: "Ошибка обучения"
@@ -315,6 +319,12 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (isTraining) "Обучение…" else "Начать обучение") }
+                    if (isTraining) {
+                        OutlinedButton(
+                            onClick = { stopSignal.set(true) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Остановить обучение") }
+                    }
                     errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text(
                         "Важно: длительное обучение расходует заряд и нагревает телефон. Начинай с небольших наборов данных и архитектур.",
