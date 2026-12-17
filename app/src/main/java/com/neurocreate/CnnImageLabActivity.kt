@@ -250,7 +250,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         background = Color(0xFF000000), surface = Color(0xFF171717)
     )) {
         Scaffold(
-            topBar = { TopAppBar(title = { Text("Обучение изображений") }) }
+            topBar = { if (onBackToRnn == null) TopAppBar(title = { Text("Обучение изображений") }) }
         ) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
