@@ -15,6 +15,8 @@ class BpeTokenizer private constructor(
     private val merges: List<Pair<Int, Int>>,
     private val legacyAlphabet: String? = null
 ) {
+    val isLegacy: Boolean get() = legacyAlphabet != null
+    val endTokenId: Int get() = if (legacyAlphabet != null) legacyIds['\n'] ?: 0 else EOS_ID
     val vocabSize: Int
         get() = if (legacyAlphabet != null) legacyAlphabet.length else BASE_VOCAB_SIZE + merges.size
 
