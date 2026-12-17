@@ -250,7 +250,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         background = Color(0xFF000000), surface = Color(0xFF171717)
     )) {
         Scaffold(
-            topBar = { TopAppBar(title = { Text("CNN · изображения") }) }
+            topBar = { TopAppBar(title = { Text("Обучение изображений") }) }
         ) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
@@ -318,7 +318,11 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                             classes = classes.size, learningRate = 0.01
                                         )
                                         val network = ConvolutionalClassifier(config)
-                                        val history = network.train(
+                                        val trainingThreadId = android.os.Process.myTid()
+                                        val previousThreadPriority = android.os.Process.getThreadPriority(trainingThreadId)
+                                        try {
+                                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                            val history = network.train(
                                             training = trainingSamples.flatMap { sample -> sample.views.map { CnnImage(it, indices.getValue(sample.label)) } },
                                             validation = validationSamples.flatMap { sample -> sample.views.map { CnnImage(it, indices.getValue(sample.label)) } },
                                             epochs = plannedEpochs,
@@ -344,7 +348,10 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                                 } else 0L
                                             }
                                         )
-                                        require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи; модель не сохранена." }
+                                            require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи; модель не сохранена." }
+                                        } finally {
+                                            android.os.Process.setThreadPriority(previousThreadPriority)
+                                        }
                                         network
                                     }
                                     val file = withContext(Dispatchers.IO) {
