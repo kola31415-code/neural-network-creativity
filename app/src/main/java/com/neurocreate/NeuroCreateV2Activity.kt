@@ -43,7 +43,7 @@ private fun ChatFirstApp(directory: String) {
     val scope = rememberCoroutineScope()
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
     var tab by remember { mutableIntStateOf(0) }
-    var pairs by remember { mutableStateOf(listOf(PairRow(1, "Привет", "Привет! Чем могу помочь?"))) }
+    var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("Моя первая сеть") }
@@ -79,7 +79,7 @@ private fun ChatFirstApp(directory: String) {
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
     var chart by remember { mutableStateOf(emptyList<LanguageTrainingPoint>()) }
-    var status by remember { mutableStateOf("Добавь примеры запросов и ответов") }
+    var status by remember { mutableStateOf("Добавь разнообразные примеры запросов и ответов") }
     var error by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf(emptyList<StoredCharacterModel>()) }
     LaunchedEffect(Unit) {
@@ -127,13 +127,22 @@ private fun ChatFirstApp(directory: String) {
                 0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть учится продолжать текст посимвольно.")
+                    Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("Ожидаемый ответ (до 500 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(onClick = {
-                        if (prompt.isBlank() || answer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
-                        else if (pairs.size >= 300 || pairs.sumOf { it.prompt.length + it.answer.length } + prompt.length + answer.length > 20000) error = "Лимит: 300 пар и 20 000 символов. Удали часть примеров."
-                        else { pairs = pairs + PairRow(System.currentTimeMillis(), prompt.trim(), answer.trim()); prompt = ""; answer = ""; error = null }
+                        val cleanPrompt = prompt.trim()
+                        val cleanAnswer = answer.trim()
+                        val hasConflict = pairs.any {
+                            it.prompt.equals(cleanPrompt, ignoreCase = true) &&
+                                !it.answer.equals(cleanAnswer, ignoreCase = true)
+                        }
+                        if (cleanPrompt.isBlank() || cleanAnswer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
+                        else if (hasConflict) error = "Этот запрос уже связан с другим ответом. Уточни формулировку или удали старую пару."
+                        else if (pairs.size >= 300 || pairs.sumOf { it.prompt.length + it.answer.length } + cleanPrompt.length + cleanAnswer.length > 20000) error = "Лимит: 300 пар и 20 000 символов. Удали часть примеров."
+                        else if (pairs.any { it.prompt.equals(cleanPrompt, true) && it.answer.equals(cleanAnswer, true) }) error = "Такая пара уже добавлена."
+                        else { pairs = pairs + PairRow(System.currentTimeMillis(), cleanPrompt, cleanAnswer); prompt = ""; answer = ""; error = null }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Добавить пару в обучающие данные") }
                     Text("Примеров: ${pairs.size}", style = MaterialTheme.typography.titleMedium)
                     if (pairs.size > 20) Text("Показаны последние 20 примеров. Все данные участвуют в обучении.")
