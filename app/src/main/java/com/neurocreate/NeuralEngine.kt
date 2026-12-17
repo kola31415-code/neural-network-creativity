@@ -26,6 +26,26 @@ data class CalculatorDataset(
     val outputScale: Double
 )
 
+/**
+ * Deterministically reserves a holdout subset that is never used for gradient updates.
+ * The caller should use the returned first list for training and the second for evaluation.
+ */
+internal fun splitTrainingValidation(
+    data: List<Pair<DoubleArray, DoubleArray>>,
+    validationFraction: Double = 0.2,
+    seed: Int = 42
+): Pair<List<Pair<DoubleArray, DoubleArray>>, List<Pair<DoubleArray, DoubleArray>>> {
+    require(data.size >= 2) { "Для независимой проверки нужны минимум два примера." }
+    require(validationFraction.isFinite() && validationFraction in 0.1..0.5)
+    val validationCount = (data.size * validationFraction).toInt().coerceIn(1, data.size - 1)
+    val indices = data.indices.toMutableList()
+    indices.shuffle(Random(seed))
+    val validationIndices = indices.take(validationCount).toSet()
+    val training = data.filterIndexed { index, _ -> index !in validationIndices }
+    val validation = data.filterIndexed { index, _ -> index in validationIndices }
+    return training to validation
+}
+
 class DenseNetwork(
     inputSize: Int,
     internal val outputSize: Int,
