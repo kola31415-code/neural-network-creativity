@@ -54,6 +54,7 @@ class CharacterLanguageModel private constructor(
     private val tokenizer: BpeTokenizer
 ) {
     private val vocab = tokenizer.vocabSize
+    val tokenCount: Int get() = vocab
 
     private fun step(token: Int, previous: DoubleArray): Pair<DoubleArray, DoubleArray> {
         val h = DoubleArray(hiddenSize) { j ->
@@ -101,7 +102,7 @@ class CharacterLanguageModel private constructor(
                 samplingProbabilities[BpeTokenizer.BOS_ID] = 0.0
             }
             val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
-            if (next == tokenizer.endTokenId && result.isNotEmpty()) return result.toString().trim()
+            if (next == tokenizer.endTokenId && (!tokenizer.isLegacy || result.isNotEmpty())) return result.toString().trim()
             recentTokens.addLast(next)
             if (recentTokens.size > 48) recentTokens.removeFirst()
             if (tokenizer.isLegacy) {
@@ -112,7 +113,7 @@ class CharacterLanguageModel private constructor(
             } else {
                 generatedIds += next
                 val decoded = tokenizer.decode(generatedIds.toIntArray())
-                if (decoded.length > result.length) {
+                if (decoded.indexOf('\uFFFD') < 0 && decoded.length > result.length) {
                     val added = decoded.substring(result.length)
                     result.append(added)
                     added.forEach { onToken?.invoke(it) }
