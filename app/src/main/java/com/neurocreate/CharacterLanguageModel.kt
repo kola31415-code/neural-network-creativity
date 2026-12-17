@@ -203,6 +203,7 @@ class CharacterLanguageModel private constructor(
             // Keep the full prompt and answer together. The generation path accepts the same
             // 1,900-character prompt, while answer length is bounded to keep memory predictable.
             val sequences = data.map { (question, answer) ->
+                require(question.isNotBlank()) { "Каждый пример должен содержать непустой запрос." }
                 require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
                 val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
                 val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
@@ -264,11 +265,17 @@ class CharacterLanguageModel private constructor(
                                 learningRate * direction
                             }
                             Optimizer.NADAM -> {
+                                // NAdam uses the bias-corrected first moment plus the
+                                // current-gradient look-ahead term. Do not add the current
+                                // gradient to an already-updated moment a second time.
                                 m[p][i] = 0.9 * m[p][i] + 0.1 * g
                                 v[p][i] = 0.999 * v[p][i] + 0.001 * g * g
-                                val mh = (0.9 * m[p][i] + 0.1 * g) / (1.0 - 0.9.pow(optimizerStep))
-                                val vh = v[p][i] / (1.0 - 0.999.pow(optimizerStep))
-                                learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                                val bias1 = 1.0 - 0.9.pow(optimizerStep)
+                                val bias2 = 1.0 - 0.999.pow(optimizerStep)
+                                val mHat = m[p][i] / bias1
+                                val vHat = v[p][i] / bias2
+                                val nesterovMoment = 0.9 * mHat + 0.1 * g / bias1
+                                learningRate * nesterovMoment / (kotlin.math.sqrt(vHat) + 1e-8)
                             }
                             Optimizer.ADAMW, Optimizer.ADAM -> {
                                 m[p][i] = 0.9 * m[p][i] + 0.1 * g
