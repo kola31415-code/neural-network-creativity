@@ -644,7 +644,7 @@ class CharacterModelStore(private val directory: File) {
         val meta = File(directory, "$fileName.name")
         val tempMeta = File(directory, "$fileName.name.tmp")
         try {
-            tempMeta.writeText(safeName, Charsets.UTF_8)
+            tempMeta.writeText("$safeName\n${model.tokenCount}", Charsets.UTF_8)
             try {
                 java.nio.file.Files.move(
                     tempMeta.toPath(), meta.toPath(),
@@ -663,7 +663,7 @@ class CharacterModelStore(private val directory: File) {
         } finally {
             if (tempMeta.exists()) tempMeta.delete()
         }
-        return StoredCharacterModel(safeName, fileName, CharacterTokens.alphabet.size, model)
+        return StoredCharacterModel(safeName, fileName, model.tokenCount, model)
     }
 
     // Listing reads only bounded metadata. Neural weights are loaded only when a model is opened.
@@ -674,13 +674,13 @@ class CharacterModelStore(private val directory: File) {
             require(file.isFile && file.length() in 64L..MAX_MODEL_FILE_SIZE)
             require(file.canonicalFile.parentFile == directory.canonicalFile)
             val nameFile = File(directory, "${file.name}.name")
-            val storedName = if (nameFile.isFile && nameFile.length() <= 256L) {
-                nameFile.readText(Charsets.UTF_8).trim().take(48)
-            } else ""
+            val metadata = if (nameFile.isFile && nameFile.length() <= 256L) nameFile.readLines(Charsets.UTF_8) else emptyList()
+            val storedName = metadata.firstOrNull().orEmpty().trim().take(48)
+            val storedTokenCount = metadata.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..2_048 } ?: CharacterTokens.alphabet.size
             StoredCharacterModel(
                 storedName.ifBlank { file.nameWithoutExtension },
                 file.name,
-                CharacterTokens.alphabet.size
+                storedTokenCount
             )
         }.getOrNull()
     }?.sortedBy { it.name.lowercase() } ?: emptyList()
@@ -690,10 +690,10 @@ class CharacterModelStore(private val directory: File) {
         val file = File(directory, fileName)
         require(file.isFile && file.canonicalFile.parentFile == directory.canonicalFile) { "Модель не найдена." }
         val nameFile = File(directory, "$fileName.name")
-        val name = if (nameFile.isFile && nameFile.length() <= 256L) {
-            nameFile.readText(Charsets.UTF_8).trim().take(48)
-        } else file.nameWithoutExtension
-        return StoredCharacterModel(name.ifBlank { file.nameWithoutExtension }, fileName, CharacterTokens.alphabet.size, CharacterLanguageModel.load(file))
+        val metadata = if (nameFile.isFile && nameFile.length() <= 256L) nameFile.readLines(Charsets.UTF_8) else emptyList()
+        val name = metadata.firstOrNull().orEmpty().trim().take(48).ifBlank { file.nameWithoutExtension }
+        val loadedModel = CharacterLanguageModel.load(file)
+        return StoredCharacterModel(name, fileName, loadedModel.tokenCount, loadedModel)
     }
 
     fun delete(fileName: String) {
