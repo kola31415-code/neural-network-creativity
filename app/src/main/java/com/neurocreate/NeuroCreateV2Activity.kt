@@ -91,6 +91,10 @@ private fun ChatFirstApp(directory: String) {
     var generating by remember { mutableStateOf(false) }
     var benchmarking by remember { mutableStateOf(false) }
     var benchmarkReport by remember { mutableStateOf<String?>(null) }
+    var validationPairs by remember { mutableStateOf(listOf<PairRow>()) }
+    var validationPrompt by remember { mutableStateOf("") }
+    var validationAnswer by remember { mutableStateOf("") }
+    var qualityReport by remember { mutableStateOf<String?>(null) }
     var promptLabExpanded by remember { mutableStateOf(false) }
     var generationTemperature by remember { mutableFloatStateOf(0.85f) }
     var generationTopK by remember { mutableIntStateOf(16) }
@@ -381,6 +385,58 @@ private fun ChatFirstApp(directory: String) {
                     Text("Количество символов в ожидаемых ответах: ${pairs.sumOf { it.answer.length }}")
                     Text("Распределение токенов в наборе")
                     TokenDistribution(pairs)
+                    Divider()
+                    Text("Независимая проверка качества RNN", style = MaterialTheme.typography.titleLarge)
+                    Text("Добавь вопросы и эталонные ответы, которых нет в обучающей выборке. Проверка не изменяет веса модели и показывает teacher-forced метрики.")
+                    OutlinedTextField(validationPrompt, { validationPrompt = it.take(1_900) }, label = { Text("Проверочный вопрос") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(validationAnswer, { validationAnswer = it.take(500) }, label = { Text("Эталонный ответ") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Button(
+                        enabled = validationPrompt.isNotBlank() && validationAnswer.isNotBlank() && validationPairs.size < 300,
+                        onClick = {
+                            val q = validationPrompt.trim()
+                            val a = validationAnswer.trim()
+                            val conflict = validationPairs.any { it.prompt.equals(q, ignoreCase = true) && !it.answer.equals(a, ignoreCase = true) }
+                            if (conflict) {
+                                qualityReport = "В проверочной выборке один вопрос имеет разные эталонные ответы."
+                            } else if (validationPairs.none { it.prompt.equals(q, true) && it.answer.equals(a, true) }) {
+                                validationPairs = validationPairs + PairRow(System.currentTimeMillis(), q, a)
+                                validationPrompt = ""
+                                validationAnswer = ""
+                                qualityReport = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Добавить проверочную пару (${validationPairs.size}/300)") }
+                    Button(
+                        enabled = active?.model != null && validationPairs.isNotEmpty() && !benchmarking,
+                        onClick = {
+                            val selectedModel = active?.model
+                            if (selectedModel != null) {
+                                benchmarking = true
+                                qualityReport = "Выполняется независимая проверка…"
+                                scope.launch {
+                                    try {
+                                        val report = withContext(Dispatchers.Default) {
+                                            selectedModel.evaluate(validationPairs.map { it.prompt to it.answer })
+                                        }
+                                        qualityReport = "Примеров: ${report.examples} · токенов: ${report.tokens}\nСредняя потеря: ${"%.4f".format(report.meanLoss)}\nТочность следующего символа: ${"%.1f".format(report.tokenAccuracyPercent)}%\nПолностью совпавшие ответы: ${"%.1f".format(report.exactAnswerAccuracyPercent)}%"
+                                    } catch (e: Exception) {
+                                        qualityReport = "Проверка не выполнена: ${e.message ?: "ошибка"}"
+                                    } finally {
+                                        benchmarking = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (benchmarking) "Проверка…" else "Проверить активную модель") }
+                    qualityReport?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF54D6C7)) }
+                    if (validationPairs.isNotEmpty()) {
+                        Text("Проверочные примеры")
+                        validationPairs.takeLast(10).forEachIndexed { index, row ->
+                            Text("${validationPairs.size - minOf(validationPairs.size, 10) + index + 1}. «${row.prompt}» → «${row.answer}»")
+                        }
+                    }
                     Text("График Loss последнего обучения")
                     if (chart.isEmpty()) Text("График появится после обучения.") else {
                         Text("Начальный Loss: ${"%.5f".format(chart.first().loss)} · Последний: ${"%.5f".format(chart.last().loss)}")
