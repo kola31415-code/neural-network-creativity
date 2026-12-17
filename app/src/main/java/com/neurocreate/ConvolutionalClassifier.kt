@@ -190,7 +190,13 @@ class ConvolutionalClassifier(config: CnnConfig) {
             var lossSum = 0.0
             var correct = 0
             var processed = 0
-            order.shuffle(random)
+            // Fisher-Yates shuffle in-place to avoid allocating a temporary list.
+            for (i in order.lastIndex downTo 1) {
+                val j = random.nextInt(i + 1)
+                val value = order[i]
+                order[i] = order[j]
+                order[j] = value
+            }
             for (index in order) {
                 if (shouldStop()) break
                 val sample = training[index]
