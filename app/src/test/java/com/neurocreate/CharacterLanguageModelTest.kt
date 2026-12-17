@@ -357,6 +357,55 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun trainedModelUsesSubwordVocabularyAndSupportsUnseenUnicodeInput() {
+        val model = CharacterLanguageModel.train(
+            data = listOf(
+                "что такое нейросеть" to "Нейросеть — вычислительная модель.",
+                "что такое обучение" to "Обучение изменяет параметры модели.",
+                "что такое данные" to "Данные используются для обучения."
+            ),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.ADAM,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertTrue(model.tokenCount in BpeTokenizer.BASE_VOCAB_SIZE..BpeTokenizer.DEFAULT_MAX_VOCAB)
+        assertTrue(model.generate("объясни 🧠", 24, seed = 9L).length <= 24)
+    }
+
+    @Test
+    fun savedBpeTokenizerAndVocabularySurviveModelReload() {
+        val directory = Files.createTempDirectory("neuro-bpe-roundtrip").toFile()
+        try {
+            val model = CharacterLanguageModel.train(
+                data = listOf(
+                    "привет" to "Здравствуйте!",
+                    "как дела" to "Всё хорошо.",
+                    "что нового" to "Расскажу о новом."
+                ),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.ADAM,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+            val store = CharacterModelStore(directory)
+            val saved = store.save("BPE test", model)
+            val loaded = requireNotNull(store.load(saved.fileName).model)
+            assertEquals(model.tokenCount, loaded.tokenCount)
+            assertEquals(
+                model.generate("привет", 32, seed = 123L),
+                loaded.generate("привет", 32, seed = 123L)
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun sampledGenerationIsReproducibleAndValidatesControls() {
         val model = CharacterLanguageModel.train(
             data = listOf("привет" to "здравствуйте"),
