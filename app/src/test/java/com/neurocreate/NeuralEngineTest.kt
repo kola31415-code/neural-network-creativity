@@ -32,6 +32,44 @@ class NeuralEngineTest {
         }
     } 
     @Test
+    fun denseTrainingCanBeStoppedAndKeepsPartialBatchUpdates() {
+        val network = DenseNetwork(
+            inputSize = 2,
+            outputSize = 1,
+            config = TrainingConfig(hiddenLayers = listOf(4), learningRate = 0.01)
+        )
+        var checks = 0
+        val result = network.train(
+            inputs = ExampleData.xor().map { it.first },
+            targets = ExampleData.xor().map { it.second },
+            epochs = 20,
+            onProgress = { _, _ -> },
+            shouldStop = { ++checks >= 3 }
+        )
+        assertTrue(result.history.isNotEmpty())
+        assertEquals(1, result.history.last().epoch)
+        assertTrue(result.predictions.all { row -> row.all(Double::isFinite) })
+    }
+
+    @Test
+    fun denseTrainingRejectsStopBeforeAnyWeightUpdate() {
+        val network = DenseNetwork(
+            inputSize = 2,
+            outputSize = 1,
+            config = TrainingConfig(hiddenLayers = listOf(4))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            network.train(
+                ExampleData.xor().map { it.first },
+                ExampleData.xor().map { it.second },
+                10,
+                { _, _ -> },
+                shouldStop = { true }
+            )
+        }
+    }
+
+    @Test
     fun rejectsTrainingThatExceedsDeviceWorkBudget() {
         val network = DenseNetwork(
             inputSize = 2,
