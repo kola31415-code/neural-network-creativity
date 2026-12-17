@@ -421,7 +421,12 @@ private fun ChatFirstApp(directory: String) {
                         onClick = {
                             val selectedModel = active?.model
                             val validationData = validationPairs.map { it.prompt to it.answer }
-                            if (selectedModel != null) {
+                            val overlapsTraining = validationPairs.any { validation ->
+                                pairs.any { trained -> trained.prompt.equals(validation.prompt, ignoreCase = true) }
+                            }
+                            if (selectedModel != null && overlapsTraining) {
+                                qualityReport = "Проверочные вопросы должны отличаться от обучающих. Удали совпадающие вопросы из проверочной выборки."
+                            } else if (selectedModel != null) {
                                 benchmarking = true
                                 qualityReport = "Выполняется независимая проверка…"
                                 scope.launch {
