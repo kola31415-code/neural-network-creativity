@@ -22,7 +22,7 @@ object CharacterTokens {
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
-    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900)}\nответ:"
+    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900).lowercase()}\nответ:"
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
@@ -299,6 +299,8 @@ class CharacterLanguageModel private constructor(
                 "Найдены одинаковые запросы с разными ответами. Уточни запросы или оставь один ожидаемый ответ для каждого."
             }
             val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
+            val rawCharacterCount = cleanData.sumOf { (question, answer) -> CharacterTokens.questionPrompt(question).length + answer.take(500).length }
+            require(rawCharacterCount <= 30_000) { "Слишком много исходного текста для построения BPE-словаря. Сократи набор до 30 000 символов." }
             val tokenizer = BpeTokenizer.train(
                 cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer.take(500)) }
             )
