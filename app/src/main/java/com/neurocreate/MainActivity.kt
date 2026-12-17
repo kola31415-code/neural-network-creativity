@@ -74,6 +74,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     var calculatorScale by remember { mutableDoubleStateOf(20.0) }
     var resultScale by remember { mutableDoubleStateOf(1.0) }
     var resultIsCalculator by remember { mutableStateOf(false) }
+    var resultHasIndependentValidation by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loss by remember { mutableDoubleStateOf(0.0) }
     var status by remember { mutableStateOf("Готово к обучению") }
@@ -256,13 +257,24 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 return@Button
                             }
                             val dataSnapshot = dataset.toList()
-                            val validationSnapshot = if (validationDataset.isEmpty()) dataSnapshot else validationDataset.toList()
-                            val inputCount = dataSnapshot.first().first.size
-                            val outputCount = dataSnapshot.first().second.size
+                            val hasSeparateDataset = validationDataset.isNotEmpty()
+                            val shouldHoldOutCsv = datasetName == "Импортированный CSV" && dataSnapshot.size >= 5
+                            val split = if (!hasSeparateDataset && shouldHoldOutCsv) {
+                                splitTrainingValidation(dataSnapshot)
+                            } else null
+                            val trainingSnapshot = split?.first ?: dataSnapshot
+                            val validationSnapshot = when {
+                                hasSeparateDataset -> validationDataset.toList()
+                                split != null -> split.second
+                                else -> dataSnapshot
+                            }
+                            val hasIndependentValidation = hasSeparateDataset || split != null
+                            val inputCount = trainingSnapshot.first().first.size
+                            val outputCount = trainingSnapshot.first().second.size
                             val layerShape = listOf(inputCount.toLong()) + layerSizes.filterNotNull().map { it.toLong() } + outputCount.toLong()
                             val parameterCount = layerShape.zipWithNext().sumOf { (a, b) -> a * b + b }
-                            val estimatedWork = epochCount.toLong() * dataSnapshot.size * parameterCount
-                            if (dataSnapshot.size > 20_000 || validationSnapshot.size > 5_000 ||
+                            val estimatedWork = epochCount.toLong() * trainingSnapshot.size * parameterCount
+                            if (trainingSnapshot.size > 20_000 || validationSnapshot.size > 5_000 ||
                                 inputCount !in 1..256 || outputCount !in 1..32 ||
                                 parameterCount > 500_000 || estimatedWork > 250_000_000L
                             ) {
@@ -283,13 +295,13 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                 try {
                                     val result = withContext(Dispatchers.Default) {
                                         val network = DenseNetwork(
-                                            dataSnapshot.first().first.size,
-                                            dataSnapshot.first().second.size,
+                                            trainingSnapshot.first().first.size,
+                                            trainingSnapshot.first().second.size,
                                             config
                                         )
                                         network.train(
-                                            dataSnapshot.map { it.first },
-                                            dataSnapshot.map { it.second },
+                                            trainingSnapshot.map { it.first },
+                                            trainingSnapshot.map { it.second },
                                             epochCount,
                                             { epoch, currentLoss ->
                                                 launch(Dispatchers.Main) {
@@ -304,6 +316,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                                     }
                                     resultScale = activeScale
                                     resultIsCalculator = calculatorMode
+                                    resultHasIndependentValidation = hasIndependentValidation
                                     history = result.history
                                     predictions = result.predictions
                                     expectedValues = result.expected
@@ -344,14 +357,16 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                         Text("График ошибки")
                         LossChart(history)
                         Text(
-                            if (resultIsCalculator) "Проверка на новых примерах (не участвовали в обучении)" else "Предсказания",
+                            if (resultHasIndependentValidation) "Независимая проверка на отложенных примерах" else "Предсказания на обучающих примерах — независимой проверки нет",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        if (resultIsCalculator && predictions.isNotEmpty()) {
+                        if (resultHasIndependentValidation && predictions.isNotEmpty()) {
                             val meanAbsoluteError = predictions.indices.map { index ->
-                                kotlin.math.abs(predictions[index][0] - expectedValues[index][0]) * resultScale
+                                predictions[index].indices.map { outputIndex ->
+                                    kotlin.math.abs(predictions[index][outputIndex] - expectedValues[index][outputIndex]) * resultScale
+                                }.average()
                             }.average()
-                            Text("Средняя абсолютная ошибка на новых примерах: ${"%.4f".format(meanAbsoluteError)}")
+                            Text("Средняя абсолютная ошибка на проверочных данных: ${"%.4f".format(meanAbsoluteError)}")
                         }
                         predictions.take(12).forEachIndexed { index, output ->
                             val predicted = output.firstOrNull()?.times(resultScale) ?: 0.0
