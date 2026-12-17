@@ -118,7 +118,15 @@ internal fun NeuroCreateApp(
         Scaffold(
             topBar = {
                 if (embedded) {
-                    TextButton(onClick = { onBackToHub?.invoke() }) { Text("← К выбору модели") }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(onClick = { onBackToHub?.invoke() }) { Text("Назад") }
+                        TextButton(onClick = { page = 0 }) { Text("Сеть") }
+                        TextButton(onClick = { page = 1 }) { Text("Обучение") }
+                        TextButton(onClick = { page = 2 }) { Text("Результат") }
+                    }
                 } else {
                     TopAppBar(
                         title = { Text("Neuro Create") },
