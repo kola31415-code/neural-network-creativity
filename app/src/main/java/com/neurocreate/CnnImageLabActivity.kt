@@ -11,6 +11,8 @@ import android.graphics.BitmapRegionDecoder
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -64,8 +66,11 @@ private data class LabeledImage(val label: String, val views: List<DoubleArray>)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun CnnImageLab(directory: File) {
+internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val powerManager = remember(context) {
+        context.getSystemService(android.content.Context.POWER_SERVICE) as? PowerManager
+    }
     val scope = rememberCoroutineScope()
     var label by remember { mutableStateOf("Класс 1") }
     var samples by remember { mutableStateOf(emptyList<LabeledImage>()) }
@@ -253,6 +258,11 @@ private fun CnnImageLab(directory: File) {
             ) {
                 item {
                     Text("Локальная свёрточная нейросеть", style = MaterialTheme.typography.headlineSmall)
+                    if (onBackToRnn != null) {
+                        OutlinedButton(onClick = onBackToRnn, modifier = Modifier.fillMaxWidth()) {
+                            Text("Вернуться к текстовой модели")
+                        }
+                    }
                     Text("Фото до 4096×4096 пикселей. CNN анализирует общий вид и, если доступно декодирование фрагментов, четыре части оригинала. Каждое представление приводится к 32×32 в оттенках серого. Поддерживаемые форматы зависят от Android и декодера устройства. Обработка полностью офлайн.")
                     OutlinedTextField(
                         value = label,
@@ -320,6 +330,18 @@ private fun CnnImageLab(directory: File) {
                                                     accuracy = point.accuracyPercent
                                                     validationAccuracy = point.validationAccuracyPercent
                                                 }
+                                            },
+                                            cooldownMillis = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                    when (powerManager?.currentThermalStatus) {
+                                                        PowerManager.THERMAL_STATUS_MODERATE -> 20L
+                                                        PowerManager.THERMAL_STATUS_SEVERE -> 60L
+                                                        PowerManager.THERMAL_STATUS_CRITICAL -> 120L
+                                                        PowerManager.THERMAL_STATUS_EMERGENCY,
+                                                        PowerManager.THERMAL_STATUS_SHUTDOWN -> 250L
+                                                        else -> 0L
+                                                    }
+                                                } else 0L
                                             }
                                         )
                                         require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи; модель не сохранена." }
