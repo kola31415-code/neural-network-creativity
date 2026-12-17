@@ -157,11 +157,17 @@ class CharacterLanguageModel private constructor(
             }
             question.trim() to answer.trim().take(500)
         }
+        val conflictingPrompts = normalized.groupBy { it.first.lowercase() }
+            .filterValues { rows -> rows.map { it.second.lowercase() }.distinct().size > 1 }
+        require(conflictingPrompts.isEmpty()) {
+            "Проверочная выборка содержит одинаковые вопросы с разными эталонными ответами."
+        }
+        val uniqueExamples = normalized.distinctBy { it.first.lowercase() to it.second.lowercase() }
         var lossTotal = 0.0
         var correctTokens = 0
         var totalTokens = 0
         var exactAnswers = 0
-        for ((question, answer) in normalized) {
+        for ((question, answer) in uniqueExamples) {
             val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
             val answerIds = CharacterTokens.encode(answer + "\n")
             val sequence = promptIds + answerIds
@@ -187,8 +193,8 @@ class CharacterLanguageModel private constructor(
         return LanguageEvaluationMetrics(
             meanLoss = lossTotal / totalTokens,
             tokenAccuracyPercent = 100.0 * correctTokens / totalTokens,
-            exactAnswerAccuracyPercent = 100.0 * exactAnswers / normalized.size,
-            examples = normalized.size,
+            exactAnswerAccuracyPercent = 100.0 * exactAnswers / uniqueExamples.size,
+            examples = uniqueExamples.size,
             tokens = totalTokens
         )
     }
