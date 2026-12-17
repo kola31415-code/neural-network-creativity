@@ -121,15 +121,19 @@ private fun ChatFirstApp(directory: String) {
             containerColor = Color(0xFF000000)
         ) { padding ->
             when (tab) {
-                0 -> if (trainingMode == 1) {
-                    Column(Modifier.padding(padding)) {
+                0 -> when (trainingMode) {
+                    1 -> Column(Modifier.padding(padding)) {
                         CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
                     }
-                } else Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    2 -> Column(Modifier.padding(padding)) {
+                        NeuroCreateApp({ uri -> readNumericCsv(context, uri) }, startOnTraining = true)
+                    }
+                    else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = trainingMode == 0, onClick = { trainingMode = 0 }, label = { Text("Текст · RNN") })
-                        FilterChip(selected = trainingMode == 1, onClick = { trainingMode = 1 }, label = { Text("Изображения · CNN") })
+                        FilterChip(selected = trainingMode == 0, onClick = { trainingMode = 0 }, label = { Text("RNN") })
+                        FilterChip(selected = trainingMode == 1, onClick = { trainingMode = 1 }, label = { Text("CNN") })
+                        FilterChip(selected = trainingMode == 2, onClick = { trainingMode = 2 }, label = { Text("MLP") })
                     }
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
@@ -191,9 +195,6 @@ private fun ChatFirstApp(directory: String) {
                         }
                         Switch(checked = economyMode, onCheckedChange = { economyMode = it })
                     }
-                    OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Открыть конструктор сети по слоям (MLP)")
-                    }
                     Text("Токенизация: byte-level BPE. Частые последовательности байтов объединяются в подсловные токены; редкие символы и эмодзи сохраняются через UTF-8 byte fallback.")
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
                         val target = targetError.trim().replace(',', '.').toDoubleOrNull()
@@ -253,6 +254,7 @@ private fun ChatFirstApp(directory: String) {
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
+                }
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFFBDBDBD))
