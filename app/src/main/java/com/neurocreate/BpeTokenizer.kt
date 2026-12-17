@@ -30,16 +30,7 @@ class BpeTokenizer private constructor(
         }
         val ids = text.toByteArray(StandardCharsets.UTF_8).map { (it.toInt() and 0xff) + BYTE_OFFSET }.toMutableList()
         for ((mergeIndex, pair) in merges.withIndex()) {
-            val mergedId = BASE_VOCAB_SIZE + mergeIndex
-            var index = 0
-            while (index < ids.size - 1) {
-                if (ids[index] == pair.first && ids[index + 1] == pair.second) {
-                    ids[index] = mergedId
-                    ids.removeAt(index + 1)
-                } else {
-                    index++
-                }
-            }
+            applyMerge(ids, pair.first, pair.second, BASE_VOCAB_SIZE + mergeIndex)
         }
         return ids.toIntArray()
     }
@@ -64,6 +55,25 @@ class BpeTokenizer private constructor(
         }
         ids.forEach(::appendToken)
         return String(bytes.toByteArray(), StandardCharsets.UTF_8)
+    }
+
+    /**
+     * Compacts a sequence in place. Removing every matched item individually is quadratic
+     * for long runs; a single tail truncation keeps each merge pass linear.
+     */
+    private fun applyMerge(sequence: MutableList<Int>, left: Int, right: Int, merged: Int) {
+        var read = 0
+        var write = 0
+        val originalSize = sequence.size
+        while (read < originalSize) {
+            if (read + 1 < originalSize && sequence[read] == left && sequence[read + 1] == right) {
+                sequence[write++] = merged
+                read += 2
+            } else {
+                sequence[write++] = sequence[read++]
+            }
+        }
+        if (write < originalSize) sequence.subList(write, originalSize).clear()
     }
 
     fun writeTo(output: DataOutput) {
@@ -121,13 +131,7 @@ class BpeTokenizer private constructor(
                 val newId = BASE_VOCAB_SIZE + learned.size
                 learned += left to right
                 corpus.forEach { sequence ->
-                    var i = 0
-                    while (i < sequence.size - 1) {
-                        if (sequence[i] == left && sequence[i + 1] == right) {
-                            sequence[i] = newId
-                            sequence.removeAt(i + 1)
-                        } else i++
-                    }
+                    applyMerge(sequence, left, right, newId)
                 }
             }
             return BpeTokenizer(learned)
@@ -152,6 +156,21 @@ class BpeTokenizer private constructor(
         fun legacy(alphabet: String): BpeTokenizer {
             require(alphabet.isNotEmpty() && alphabet.length <= 512)
             return BpeTokenizer(emptyList(), alphabet)
+        }
+
+        private fun applyMerge(sequence: MutableList<Int>, left: Int, right: Int, merged: Int) {
+            var read = 0
+            var write = 0
+            val originalSize = sequence.size
+            while (read < originalSize) {
+                if (read + 1 < originalSize && sequence[read] == left && sequence[read + 1] == right) {
+                    sequence[write++] = merged
+                    read += 2
+                } else {
+                    sequence[write++] = sequence[read++]
+                }
+            }
+            if (write < originalSize) sequence.subList(write, originalSize).clear()
         }
 
         private fun pairKey(left: Int, right: Int): Long =
