@@ -50,9 +50,10 @@ class CharacterLanguageModel private constructor(
     val usesLiquidLayer: Boolean,
     private val wy: Array<DoubleArray>,
     private val by: DoubleArray,
-    val history: List<LanguageTrainingPoint>
+    val history: List<LanguageTrainingPoint>,
+    private val tokenizer: BpeTokenizer
 ) {
-    private val vocab = CharacterTokens.alphabet.size
+    private val vocab = tokenizer.vocabSize
 
     private fun step(token: Int, previous: DoubleArray): Pair<DoubleArray, DoubleArray> {
         val h = DoubleArray(hiddenSize) { j ->
@@ -76,33 +77,48 @@ class CharacterLanguageModel private constructor(
         seed: Long? = null,
         onToken: ((Char) -> Unit)? = null
     ): String {
+        require(prompt.isNotBlank())
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
         require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
-        val prefix = CharacterTokens.encode(CharacterTokens.questionPrompt(prompt))
+        val limit = maxChars.coerceIn(1, 500)
+        val prefix = tokenizer.encode(CharacterTokens.questionPrompt(prompt))
+        require(prefix.isNotEmpty())
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
         var lastToken = prefix.last()
         val result = StringBuilder()
         val recentTokens = ArrayDeque<Int>()
+        val generatedIds = ArrayList<Int>()
         val random = seed?.let { Random(it) } ?: Random.Default
-
-        repeat(maxChars.coerceIn(1, 500)) {
+        val maxSteps = if (tokenizer.isLegacy) limit else limit * 4 + 8
+        repeat(maxSteps) {
             val (nextState, probabilities) = step(lastToken, state)
-            // Do not allow an immediate end marker: short random fragments are not useful answers.
             val samplingProbabilities = probabilities.copyOf()
-            // Prevent the learned line-ending token from truncating every reply
-            // after three characters. Require a minimum useful response length first.
-            if (result.length < MIN_GENERATED_CHARS) {
-                samplingProbabilities[CharacterTokens.id('\n')] = 0.0
+            if (!tokenizer.isLegacy) {
+                samplingProbabilities[BpeTokenizer.PAD_ID] = 0.0
+                samplingProbabilities[BpeTokenizer.UNK_ID] = 0.0
+                samplingProbabilities[BpeTokenizer.BOS_ID] = 0.0
             }
             val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
-            val ch = CharacterTokens.alphabet[next]
-            if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
-            result.append(ch)
-            onToken?.invoke(ch)
+            if (next == tokenizer.endTokenId && result.isNotEmpty()) return result.toString().trim()
             recentTokens.addLast(next)
             if (recentTokens.size > 48) recentTokens.removeFirst()
+            if (tokenizer.isLegacy) {
+                val ch = tokenizer.decode(intArrayOf(next)).firstOrNull() ?: ' '
+                if (ch == '\n' && result.isNotEmpty()) return result.toString().trim()
+                result.append(ch)
+                onToken?.invoke(ch)
+            } else {
+                generatedIds += next
+                val decoded = tokenizer.decode(generatedIds.toIntArray())
+                if (decoded.length > result.length) {
+                    val added = decoded.substring(result.length)
+                    result.append(added)
+                    added.forEach { onToken?.invoke(it) }
+                }
+                if (result.length >= limit) return result.toString().take(limit).trim()
+            }
             state = nextState
             lastToken = next
         }
@@ -168,8 +184,8 @@ class CharacterLanguageModel private constructor(
         var totalTokens = 0
         var exactAnswers = 0
         for ((question, answer) in uniqueExamples) {
-            val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
-            val answerIds = CharacterTokens.encode(answer + "\n")
+            val promptIds = tokenizer.encode(CharacterTokens.questionPrompt(question))
+            val answerIds = if (tokenizer.isLegacy) tokenizer.encode(answer + "\n") else tokenizer.encode(answer) + intArrayOf(BpeTokenizer.EOS_ID)
             val sequence = promptIds + answerIds
             var state = DoubleArray(hiddenSize)
             var exact = true
@@ -211,6 +227,7 @@ class CharacterLanguageModel private constructor(
                     out.writeInt(hiddenSize)
                     out.writeInt(optimizer.ordinal)
                     out.writeDouble(learningRate)
+                    tokenizer.writeTo(out)
                     fun writeMatrix(matrix: Array<DoubleArray>) {
                         out.writeInt(matrix.size)
                         out.writeInt(matrix.firstOrNull()?.size ?: 0)
@@ -244,7 +261,8 @@ class CharacterLanguageModel private constructor(
     }
 
     companion object {
-        private const val MAGIC = 0x4E435233
+        private const val MAGIC = 0x4E435234
+        private const val PREVIOUS_MAGIC = 0x4E435233
         private const val LEGACY_MAGIC = 0x4E435232
         private const val MAX_FILE_SIZE = 16L * 1024 * 1024
         private const val MIN_GENERATED_CHARS = 12
@@ -281,8 +299,9 @@ class CharacterLanguageModel private constructor(
             }
             val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
             val sequences = cleanData.map { (question, answer) ->
-                val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
-                val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
+                val promptIds = tokenizer.encode(CharacterTokens.questionPrompt(question))
+                val boundedAnswer = answer.take(500)
+                val answerIds = if (tokenizer.isLegacy) tokenizer.encode(boundedAnswer + "\n") else tokenizer.encode(boundedAnswer) + intArrayOf(BpeTokenizer.EOS_ID)
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
@@ -291,7 +310,8 @@ class CharacterLanguageModel private constructor(
             }
             require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
 
-            val vocab = CharacterTokens.alphabet.size
+            val tokenizer = BpeTokenizer.train(cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer.take(500)) })
+            val vocab = tokenizer.vocabSize
             val random = Random.Default
             val wx = Array(hiddenSize) { DoubleArray(vocab) { random.nextDouble(-0.08, 0.08) } }
             val wh = Array(hiddenSize) { DoubleArray(hiddenSize) { random.nextDouble(-0.04, 0.04) } }
@@ -423,7 +443,7 @@ class CharacterLanguageModel private constructor(
                         require(history.isNotEmpty()) {
                             "Обучение остановлено до первой завершённой эпохи. Случайные веса не сохранены."
                         }
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
                     }
                     epoch++
                     var lossSum = 0.0
@@ -531,7 +551,7 @@ class CharacterLanguageModel private constructor(
                         require(history.isNotEmpty()) {
                             "Обучение остановлено до первого обновления весов. Модель не сохранена."
                         }
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
                     }
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                     if (stopRequested || shouldStop()) {
@@ -541,7 +561,7 @@ class CharacterLanguageModel private constructor(
                         finalError = evaluated.second
                         history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                         onProgress(epoch, finalLoss, finalError)
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
                     }
                 }
                 // Evaluate once per block, using one consistent set of updated weights.
@@ -557,22 +577,23 @@ class CharacterLanguageModel private constructor(
                 if (isEvaluationRound && finalError <= stopThreshold) break
                 if (zeroTarget && blocks >= 60) break
             }
-            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
         }
 
         fun load(file: File): CharacterLanguageModel {
             require(file.isFile && file.length() in 64..MAX_FILE_SIZE) { "Файл модели отсутствует, слишком большой или повреждён." }
             DataInputStream(file.inputStream().buffered()).use { input ->
                 val magic = input.readInt()
-                require(magic == MAGIC || magic == LEGACY_MAGIC) { "Неизвестный формат модели." }
+                require(magic == MAGIC || magic == PREVIOUS_MAGIC || magic == LEGACY_MAGIC) { "Неизвестный формат модели." }
                 val hidden = input.readInt().also { require(it in 8..128) }
                 val optimizer = Optimizer.entries[input.readInt().also { require(it in Optimizer.entries.indices) }]
                 val rate = input.readDouble().also { require(it.isFinite() && it in 1e-6..1.0) }
+                val tokenizer = if (magic == MAGIC) BpeTokenizer.readFrom(input) else BpeTokenizer.legacy(CharacterTokens.alphabet.joinToString(""))
                 fun readMatrix(rows: Int, cols: Int): Array<DoubleArray> {
                     require(input.readInt() == rows && input.readInt() == cols)
                     return Array(rows) { DoubleArray(cols) { input.readDouble().also { value -> require(value.isFinite()) } } }
                 }
-                val vocab = CharacterTokens.alphabet.size
+                val vocab = tokenizer.vocabSize
                 val wx = readMatrix(hidden, vocab)
                 val wh = readMatrix(hidden, hidden)
                 require(input.readInt() == hidden)
@@ -580,7 +601,7 @@ class CharacterLanguageModel private constructor(
                 val useLiquidLayer: Boolean
                 val tau: DoubleArray
                 val equilibrium: DoubleArray
-                if (magic == MAGIC) {
+                if (magic == MAGIC || magic == PREVIOUS_MAGIC) {
                     useLiquidLayer = input.readBoolean()
                     tau = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite() && it in 0.05..20.0) } }
                     equilibrium = DoubleArray(hidden) { input.readDouble().also { require(it.isFinite()) } }
@@ -594,7 +615,7 @@ class CharacterLanguageModel private constructor(
                         .also { require(it.loss.isFinite() && it.errorPercent.isFinite() && it.errorPercent in 0.0..100.0) }
                 }
                 require(input.read() == -1) { "Файл модели содержит лишние данные." }
-                return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                return CharacterLanguageModel(hidden, optimizer, rate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
             }
         }
     }
