@@ -334,7 +334,7 @@ private fun ChatFirstApp(directory: String) {
                                     try {
                                         // The current RNN is trained on single question-answer pairs, not serialized multi-turn transcripts.
                                         // Feed the exact current user message so inference matches the training prompt distribution.
-                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160, temperature = generationTemperature.toDouble(), topK = generationTopK, repetitionPenalty = generationRepetitionPenalty.toDouble()) }
+                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160, temperature = generationTemperature.toDouble(), topK = generationTopK.coerceIn(1, model.tokenCount), repetitionPenalty = generationRepetitionPenalty.toDouble()) }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
                                     } catch (_: Exception) {
                                         messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
