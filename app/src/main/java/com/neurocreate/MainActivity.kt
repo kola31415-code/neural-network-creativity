@@ -1,5 +1,6 @@
 package com.neurocreate
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,11 +24,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NeuroCreateApp(::readCsv) }
+        setContent { NeuroCreateApp({ uri -> readNumericCsv(this, uri) }) }
     }
 
-    private fun readCsv(uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
-        val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+}
+
+internal fun readNumericCsv(context: Context, uri: Uri): List<Pair<DoubleArray, DoubleArray>> {
+        val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
             val output = StringBuilder()
             val buffer = CharArray(8192)
             while (true) {
@@ -56,12 +59,13 @@ class MainActivity : ComponentActivity() {
         require(rows.all { row -> row.all { it.isFinite() } }) { "В CSV обнаружены бесконечные или недопустимые числа" }
         return rows.map { it.dropLast(1).toDoubleArray() to doubleArrayOf(it.last()) }
     }
-}
+
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>) {
-    var page by remember { mutableIntStateOf(0) }
+internal fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>, startOnTraining: Boolean = false) {
+    var page by remember { mutableIntStateOf(if (startOnTraining) 1 else 0) }
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
     var rateText by remember { mutableStateOf("0.03") }
