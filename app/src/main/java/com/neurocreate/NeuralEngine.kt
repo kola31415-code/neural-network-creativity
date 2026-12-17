@@ -123,7 +123,8 @@ class DenseNetwork(
         epochs: Int,
         onProgress: (Int, Double) -> Unit,
         validationInputs: List<DoubleArray> = inputs,
-        validationTargets: List<DoubleArray> = targets
+        validationTargets: List<DoubleArray> = targets,
+        shouldStop: () -> Boolean = { false }
     ): TrainingResult {
         require(inputs.isNotEmpty() && inputs.size <= 20_000 && inputs.size == targets.size)
         require(epochs in 1..100_000)
@@ -146,14 +147,25 @@ class DenseNetwork(
 
         val progressInterval = maxOf(1, totalEpochs / 100)
         for (epoch in 1..totalEpochs) {
+            if (shouldStop()) {
+                require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи. Результат не сформирован." }
+                break
+            }
             var epochLoss = 0.0
+            var processedEpoch = 0
+            var stopped = false
             val order = inputs.indices.shuffled()
             for (start in order.indices step batchSize) {
                 val batchEnd = minOf(start + batchSize, order.size)
                 val gW = weights.map { layer -> Array(layer.size) { DoubleArray(layer[0].size) } }
                 val gB = biases.map { DoubleArray(it.size) }
+                var processedBatch = 0
 
                 for (position in start until batchEnd) {
+                    if (shouldStop()) {
+                        stopped = true
+                        break
+                    }
                     val idx = order[position]
                     val activations = mutableListOf(inputs[idx])
                     val zs = mutableListOf<DoubleArray>()
@@ -184,16 +196,26 @@ class DenseNetwork(
                             }
                         }
                     }
+                    processedBatch++
+                    processedEpoch++
                 }
-                applyGradients(gW, gB, batchEnd - start)
+                if (processedBatch > 0) {
+                    applyGradients(gW, gB, processedBatch)
+                }
+                if (stopped) break
             }
 
-            epochLoss /= inputs.size
+            if (processedEpoch == 0) {
+                require(history.isNotEmpty()) { "Обучение остановлено до первого обновления весов." }
+                break
+            }
+            epochLoss /= processedEpoch
             if (!epochLoss.isFinite()) error("Ошибка: значение Loss стало бесконечным")
-            if (epoch == 1 || epoch % progressInterval == 0 || epoch == totalEpochs) {
+            if (epoch == 1 || epoch % progressInterval == 0 || epoch == totalEpochs || stopped) {
                 history += TrainingPoint(epoch, epochLoss)
                 onProgress(epoch, epochLoss)
             }
+            if (stopped) break
         }
         return TrainingResult(history, validationInputs.map { predict(it) }, validationTargets)
     }
@@ -217,9 +239,12 @@ class DenseNetwork(
                 Optimizer.NADAM -> {
                     m[index] = beta1 * m[index] + (1.0 - beta1) * g
                     v[index] = beta2 * v[index] + (1.0 - beta2) * g * g
-                    val mHat = (beta1 * m[index] + (1.0 - beta1) * g) / (1.0 - beta1.pow(step.toDouble()))
-                    val vHat = v[index] / (1.0 - beta2.pow(step.toDouble()))
-                    mHat / (kotlin.math.sqrt(vHat) + 1e-8)
+                    val biasCorrection1 = 1.0 - beta1.pow(step.toDouble())
+                    val biasCorrection2 = 1.0 - beta2.pow(step.toDouble())
+                    val mHat = m[index] / biasCorrection1
+                    val vHat = v[index] / biasCorrection2
+                    val nesterovMoment = beta1 * mHat + (1.0 - beta1) * g / biasCorrection1
+                    nesterovMoment / (kotlin.math.sqrt(vHat) + 1e-8)
                 }
                 Optimizer.RMSPROP -> { v[index] = 0.99 * v[index] + 0.01 * g * g; g / (kotlin.math.sqrt(v[index]) + 1e-8) }
                 Optimizer.ADAGRAD -> { v[index] += g * g; g / (kotlin.math.sqrt(v[index]) + 1e-8) }
