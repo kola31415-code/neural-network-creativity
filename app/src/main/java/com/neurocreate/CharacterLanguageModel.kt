@@ -333,9 +333,12 @@ class CharacterLanguageModel private constructor(
 
             fun update(grads: List<DoubleArray>) {
                 optimizerStep++
+                val normSquared = grads.sumOf { row -> row.sumOf { value -> value * value } }
+                val gradientNorm = kotlin.math.sqrt(normSquared)
+                val clipScale = if (gradientNorm.isFinite() && gradientNorm > 1.0) 1.0 / gradientNorm else 1.0
                 params.indices.forEach { p ->
                     for (i in params[p].indices) {
-                        val g = grads[p][i].coerceIn(-5.0, 5.0)
+                        val g = (grads[p][i] * clipScale).coerceIn(-5.0, 5.0)
                         params[p][i] -= when (optimizer) {
                             Optimizer.SGD -> learningRate * g
                             Optimizer.MOMENTUM -> {
@@ -452,6 +455,9 @@ class CharacterLanguageModel private constructor(
                     var correct = 0
                     var count = 0
                     var stopRequested = false
+                    val miniBatchSize = 4
+                    var pendingGradients: MutableList<DoubleArray>? = null
+                    var pendingExamples = 0
                     for (trainingSequence in sequences.shuffled(random)) {
                         val sequence = trainingSequence.tokens
                         val answerStart = trainingSequence.answerStart
@@ -545,9 +551,29 @@ class CharacterLanguageModel private constructor(
                         grads += DoubleArray(gEquilibrium.size) { i -> gEquilibrium[i] * scale }
                         gwy.forEach { grads += DoubleArray(it.size) { i -> it[i] * scale } }
                         grads += DoubleArray(gby.size) { i -> gby[i] * scale }
-                        update(grads)
+                        val pending = pendingGradients
+                        if (pending == null) {
+                            pendingGradients = grads.map { it.copyOf() }.toMutableList()
+                        } else {
+                            pending.indices.forEach { parameterIndex ->
+                                for (valueIndex in pending[parameterIndex].indices) {
+                                    pending[parameterIndex][valueIndex] += grads[parameterIndex][valueIndex]
+                                }
+                            }
+                        }
+                        pendingExamples++
+                        if (pendingExamples >= miniBatchSize) {
+                            val batch = requireNotNull(pendingGradients)
+                            update(batch.map { row -> DoubleArray(row.size) { index -> row[index] / pendingExamples } })
+                            pendingGradients = null
+                            pendingExamples = 0
+                        }
                         val thermalPause = thermalCooldownMillis().coerceIn(0L, 100L)
                         if (thermalPause > 0L) Thread.sleep(thermalPause)
+                    }
+                    if (pendingExamples > 0) {
+                        val batch = requireNotNull(pendingGradients)
+                        update(batch.map { row -> DoubleArray(row.size) { index -> row[index] / pendingExamples } })
                     }
                     if (count == 0) {
                         require(history.isNotEmpty()) {
