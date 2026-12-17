@@ -27,6 +27,15 @@ object CharacterTokens {
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
 
+/** Teacher-forced quality metrics on a dataset that was not used for training. */
+data class LanguageEvaluationMetrics(
+    val meanLoss: Double,
+    val tokenAccuracyPercent: Double,
+    val exactAnswerAccuracyPercent: Double,
+    val examples: Int,
+    val tokens: Int
+)
+
 private data class LanguageTrainingSequence(val tokens: IntArray, val answerStart: Int)
 
 class CharacterLanguageModel private constructor(
@@ -134,6 +143,56 @@ class CharacterLanguageModel private constructor(
         return adjusted.last().first
     }
 
+    /**
+     * Evaluates answer-token predictions without changing model weights.
+     * Use a held-out dataset; evaluating on training examples measures memorization, not generalization.
+     */
+    fun evaluate(data: List<Pair<String, String>>): LanguageEvaluationMetrics {
+        require(data.isNotEmpty() && data.size <= 300) {
+            "Проверочная выборка должна содержать от 1 до 300 примеров."
+        }
+        val normalized = data.map { (question, answer) ->
+            require(question.isNotBlank() && answer.isNotBlank()) {
+                "Проверочные запросы и ответы не должны быть пустыми."
+            }
+            question.trim() to answer.trim().take(500)
+        }
+        var lossTotal = 0.0
+        var correctTokens = 0
+        var totalTokens = 0
+        var exactAnswers = 0
+        for ((question, answer) in normalized) {
+            val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
+            val answerIds = CharacterTokens.encode(answer + "\n")
+            val sequence = promptIds + answerIds
+            var state = DoubleArray(hiddenSize)
+            var exact = true
+            for (t in 1 until sequence.size) {
+                val (nextState, probabilities) = step(sequence[t - 1], state)
+                if (t >= promptIds.size) {
+                    val target = sequence[t]
+                    lossTotal -= ln(probabilities[target].coerceAtLeast(1e-12))
+                    if (probabilities.indices.maxByOrNull { probabilities[it] } == target) {
+                        correctTokens++
+                    } else {
+                        exact = false
+                    }
+                    totalTokens++
+                }
+                state = nextState
+            }
+            if (exact) exactAnswers++
+        }
+        require(totalTokens > 0) { "В проверочной выборке нет токенов ответа." }
+        return LanguageEvaluationMetrics(
+            meanLoss = lossTotal / totalTokens,
+            tokenAccuracyPercent = 100.0 * correctTokens / totalTokens,
+            exactAnswerAccuracyPercent = 100.0 * exactAnswers / normalized.size,
+            examples = normalized.size,
+            tokens = totalTokens
+        )
+    }
+
     internal fun save(file: File) {
         val parent = file.absoluteFile.parentFile ?: error("Не удалось определить папку модели.")
         if (!parent.exists() && !parent.mkdirs()) error("Не удалось создать папку модели.")
@@ -202,11 +261,22 @@ class CharacterLanguageModel private constructor(
             require(cooldownMillis in 0L..100L)
             // Keep the full prompt and answer together. The generation path accepts the same
             // 1,900-character prompt, while answer length is bounded to keep memory predictable.
-            val sequences = data.map { (question, answer) ->
+            val normalizedData = data.map { (question, answer) ->
                 require(question.isNotBlank()) { "Каждый пример должен содержать непустой запрос." }
                 require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
+                question.trim() to answer.trim()
+            }
+            // A prompt with several target answers is ambiguous for this single-turn model.
+            // Reject contradictory targets and collapse exact duplicates to avoid overweighting them.
+            val conflictingPrompts = normalizedData.groupBy { it.first.lowercase() }
+                .filterValues { rows -> rows.map { it.second.lowercase() }.distinct().size > 1 }
+            require(conflictingPrompts.isEmpty()) {
+                "Найдены одинаковые запросы с разными ответами. Уточни запросы или оставь один ожидаемый ответ для каждого."
+            }
+            val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
+            val sequences = cleanData.map { (question, answer) ->
                 val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
-                val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
+                val answerIds = CharacterTokens.encode(answer.take(500) + "\\n")
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
