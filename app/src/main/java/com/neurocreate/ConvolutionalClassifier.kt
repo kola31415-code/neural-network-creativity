@@ -156,7 +156,8 @@ class ConvolutionalClassifier(config: CnnConfig) {
         validation: List<CnnImage> = training,
         epochs: Int,
         onProgress: (CnnTrainingPoint) -> Unit = {},
-        shouldStop: () -> Boolean = { false }
+        shouldStop: () -> Boolean = { false },
+        cooldownMillis: () -> Long = { 0L }
     ): List<CnnTrainingPoint> {
         require(training.isNotEmpty() && training.size <= MAX_TRAINING_IMAGES)
         require(validation.isNotEmpty() && validation.size <= MAX_VALIDATION_IMAGES)
@@ -264,6 +265,9 @@ class ConvolutionalClassifier(config: CnnConfig) {
                 point.validationAccuracyPercent.isFinite()) { "Обучение получило некорректные числовые значения." }
             history += point
             onProgress(point)
+            // Thermal-aware pacing keeps long training runs responsive on phones.
+            val cooldown = cooldownMillis().coerceIn(0L, 500L)
+            if (cooldown > 0L && !shouldStop()) Thread.sleep(cooldown)
             if (shouldStop()) break
         }
         return history
