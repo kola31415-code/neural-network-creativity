@@ -101,16 +101,16 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF9B8CFF),
-        secondary = Color(0xFF54D6C7),
-        background = Color(0xFF0D1020),
-        surface = Color(0xFF171B2E)
+        primary = Color(0xFFFFFFFF),
+        secondary = Color(0xFFBDBDBD),
+        background = Color(0xFF000000),
+        surface = Color(0xFF171717)
     )) {
         Scaffold(
             topBar = {
                 TopAppBar(
                     title = { Text("Neuro Create") },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))
                 )
             },
             bottomBar = {
@@ -125,7 +125,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     }
                 }
             },
-            containerColor = Color(0xFF0D1020)
+            containerColor = Color(0xFF000000)
         ) { padding ->
             when (page) {
                 0 -> Column(
@@ -213,7 +213,7 @@ private fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArra
                     }
                     Text(
                         "Офлайн-режим: данные не отправляются в сеть. Приложение не запрашивает доступ к интернету.",
-                        color = Color(0xFF54D6C7),
+                        color = Color(0xFFBDBDBD),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -424,6 +424,6 @@ private fun LossChart(points: List<TrainingPoint>) {
             val y = size.height * (1.0 - (point.loss - minLoss) / range)
             if (index == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
         }
-        drawPath(path, Color(0xFF9B8CFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+        drawPath(path, Color(0xFFFFFFFF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
     }
 }
