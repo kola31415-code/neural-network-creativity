@@ -29,6 +29,23 @@ class BpeTokenizerTest {
     }
 
     @Test
+    fun longRepeatedSequenceRoundTripsAfterManyMerges() {
+        val repeated = "абвгд".repeat(1_000)
+        val tokenizer = BpeTokenizer.train(listOf(repeated, repeated), maxVocabSize = 512)
+        val encoded = tokenizer.encode(repeated)
+        assertTrue(encoded.size < repeated.toByteArray(Charsets.UTF_8).size)
+        assertEquals(repeated, tokenizer.decode(encoded))
+    }
+
+    @Test
+    fun byteFallbackCoversEveryPossibleByte() {
+        val tokenizer = BpeTokenizer.train(listOf("ordinary text", "обычный текст"))
+        val allBytes = ByteArray(256) { it.toByte() }
+        val decoded = tokenizer.decode(IntArray(allBytes.size) { (allBytes[it].toInt() and 0xff) + BpeTokenizer.BYTE_OFFSET })
+        assertEquals(String(allBytes, Charsets.UTF_8), decoded)
+    }
+
+    @Test
     fun tokenizerSerializationPreservesVocabularyAndEncoding() {
         val tokenizer = BpeTokenizer.train(listOf("машинное обучение машинное обучение", "нейронная сеть"))
         val bytes = ByteArrayOutputStream()
