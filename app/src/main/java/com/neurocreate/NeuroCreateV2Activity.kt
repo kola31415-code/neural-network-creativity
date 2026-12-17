@@ -122,7 +122,9 @@ private fun ChatFirstApp(directory: String) {
         ) { padding ->
             when (tab) {
                 0 -> if (trainingMode == 1) {
-                    CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
+                    Column(Modifier.padding(padding)) {
+                        CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
+                    }
                 } else Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
