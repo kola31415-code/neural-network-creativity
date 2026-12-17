@@ -411,13 +411,14 @@ private fun ChatFirstApp(directory: String) {
                         enabled = active?.model != null && validationPairs.isNotEmpty() && !benchmarking,
                         onClick = {
                             val selectedModel = active?.model
+                            val validationData = validationPairs.map { it.prompt to it.answer }
                             if (selectedModel != null) {
                                 benchmarking = true
                                 qualityReport = "Выполняется независимая проверка…"
                                 scope.launch {
                                     try {
                                         val report = withContext(Dispatchers.Default) {
-                                            selectedModel.evaluate(validationPairs.map { it.prompt to it.answer })
+                                            selectedModel.evaluate(validationData)
                                         }
                                         qualityReport = "Примеров: ${report.examples} · токенов: ${report.tokens}\nСредняя потеря: ${"%.4f".format(report.meanLoss)}\nТочность следующего символа: ${"%.1f".format(report.tokenAccuracyPercent)}%\nПолностью совпавшие ответы: ${"%.1f".format(report.exactAnswerAccuracyPercent)}%"
                                     } catch (e: Exception) {
