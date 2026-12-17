@@ -64,6 +64,25 @@ class ConvolutionalClassifierTest {
     }
 
     @Test
+    fun thermalCooldownPolicyIsCheckedAfterEachCompletedEpoch() {
+        val model = ConvolutionalClassifier(config())
+        val samples = listOf(
+            CnnImage(DoubleArray(12 * 12) { 0.25 }, 0),
+            CnnImage(DoubleArray(12 * 12) { 0.75 }, 1)
+        )
+        var cooldownChecks = 0
+
+        val history = model.train(
+            training = samples,
+            epochs = 3,
+            cooldownMillis = { cooldownChecks++; 0L }
+        )
+
+        assertEquals(3, history.size)
+        assertEquals(3, cooldownChecks)
+    }
+
+    @Test
     fun multiViewPredictionMatchesAverageClassProbabilities() {
         val model = ConvolutionalClassifier(config())
         val first = CnnImage(DoubleArray(12 * 12) { if (it % 12 < 6) 1.0 else 0.0 })
