@@ -43,6 +43,7 @@ private fun ChatFirstApp(directory: String) {
     val scope = rememberCoroutineScope()
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
     var tab by remember { mutableIntStateOf(0) }
+    var trainingMode by remember { mutableIntStateOf(0) }
     var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
@@ -107,15 +108,11 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные", "CNN").forEachIndexed { i, label ->
-                        val cnnDestination = i == 4
+                    listOf("Обучение", "Чат", "Модели", "Данные").forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = !cnnDestination && tab == i,
-                            onClick = {
-                                if (cnnDestination) context.startActivity(Intent(context, CnnImageLabActivity::class.java))
-                                else tab = i
-                            },
-                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "▧")[i]) },
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            icon = { Text(listOf("⚙", "◉", "▣", "⌁")[i]) },
                             label = { Text(label) }
                         )
                     }
@@ -124,8 +121,14 @@ private fun ChatFirstApp(directory: String) {
             containerColor = Color(0xFF0D1020)
         ) { padding ->
             when (tab) {
-                0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
+                0 -> if (trainingMode == 1) {
+                    CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
+                } else Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = trainingMode == 0, onClick = { trainingMode = 0 }, label = { Text("Текст · RNN") })
+                        FilterChip(selected = trainingMode == 1, onClick = { trainingMode = 1 }, label = { Text("Изображения · CNN") })
+                    }
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
