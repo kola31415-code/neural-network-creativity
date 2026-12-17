@@ -126,7 +126,7 @@ private fun ChatFirstApp(directory: String) {
             when (tab) {
                 0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
-                    Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть учится продолжать текст посимвольно.")
+                    Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -189,7 +189,7 @@ private fun ChatFirstApp(directory: String) {
                     OutlinedButton(onClick = { context.startActivity(Intent(context, MainActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть конструктор сети по слоям (MLP)")
                     }
-                    Text("Алфавит токенов: русские и английские буквы, цифры, пробел и знаки препинания. Один токен — один символ.")
+                    Text("Токенизация: byte-level BPE. Частые последовательности байтов объединяются в подсловные токены; редкие символы и эмодзи сохраняются через UTF-8 byte fallback.")
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
                         val target = targetError.trim().replace(',', '.').toDoubleOrNull()
                         val neuronCount = hidden.toIntOrNull()
@@ -199,7 +199,7 @@ private fun ChatFirstApp(directory: String) {
                         }
                         stopSignal.set(false)
                         training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
-                        status = "Подготовка символьных токенов…"
+                        status = "Построение BPE-словаря и подготовка последовательностей…"
                         val data = pairs.map { it.prompt to it.answer }
                         val name = modelName.trim()
                         scope.launch {
@@ -266,9 +266,9 @@ private fun ChatFirstApp(directory: String) {
                                 Text("Top-K: $generationTopK")
                                 Slider(
                                     value = generationTopK.toFloat(),
-                                    onValueChange = { generationTopK = it.toInt().coerceIn(1, CharacterTokens.alphabet.size) },
-                                    valueRange = 1f..CharacterTokens.alphabet.size.toFloat(),
-                                    steps = (CharacterTokens.alphabet.size - 2).coerceAtLeast(0)
+                                    onValueChange = { generationTopK = it.toInt().coerceIn(1, active?.model?.tokenCount ?: 512) },
+                                    valueRange = 1f..(active?.model?.tokenCount ?: 512).toFloat(),
+                                    steps = ((active?.model?.tokenCount ?: 512) - 2).coerceAtLeast(0)
                                 )
                                 Text("Штраф повторов: ${"%.2f".format(generationRepetitionPenalty)}")
                                 Slider(
@@ -355,7 +355,7 @@ private fun ChatFirstApp(directory: String) {
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(model.name, style = MaterialTheme.typography.titleMedium)
-                                Text("Символьная сеть · ${model.tokenCount} токенов · веса загрузятся при открытии", color = Color.LightGray)
+                                Text("BPE-RNN · ${model.tokenCount} токенов · веса загрузятся при открытии", color = Color.LightGray)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
@@ -392,7 +392,7 @@ private fun ChatFirstApp(directory: String) {
                     Text("Количество обучающих пар: ${pairs.size}")
                     Text("Количество символов в запросах: ${pairs.sumOf { it.prompt.length }}")
                     Text("Количество символов в ожидаемых ответах: ${pairs.sumOf { it.answer.length }}")
-                    Text("Распределение токенов в наборе")
+                    Text("Частота символов в исходных данных")
                     TokenDistribution(pairs)
                     Divider()
                     Text("Независимая проверка качества RNN", style = MaterialTheme.typography.titleLarge)
@@ -434,7 +434,7 @@ private fun ChatFirstApp(directory: String) {
                                         val report = withContext(Dispatchers.Default) {
                                             selectedModel.evaluate(validationData)
                                         }
-                                        qualityReport = "Примеров: ${report.examples} · токенов: ${report.tokens}\nСредняя потеря: ${"%.4f".format(report.meanLoss)}\nТочность следующего символа: ${"%.1f".format(report.tokenAccuracyPercent)}%\nПолностью совпавшие ответы: ${"%.1f".format(report.exactAnswerAccuracyPercent)}%"
+                                        qualityReport = "Примеров: ${report.examples} · токенов: ${report.tokens}\nСредняя потеря: ${"%.4f".format(report.meanLoss)}\nТочность следующего токена: ${"%.1f".format(report.tokenAccuracyPercent)}%\nПолностью совпавшие ответы: ${"%.1f".format(report.exactAnswerAccuracyPercent)}%"
                                     } catch (e: Exception) {
                                         qualityReport = "Проверка не выполнена: ${e.message ?: "ошибка"}"
                                     } finally {
