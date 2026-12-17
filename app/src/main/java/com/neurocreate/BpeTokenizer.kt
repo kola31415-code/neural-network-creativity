@@ -43,7 +43,7 @@ class BpeTokenizer private constructor(
         }
         val bytes = ArrayList<Byte>(ids.size * 2)
         val pending = ArrayDeque<Int>()
-        ids.forEach { pending.addLast(it) }
+        for (index in ids.indices.reversed()) pending.addLast(ids[index])
         while (pending.isNotEmpty()) {
             val id = pending.removeLast()
             when {
