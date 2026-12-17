@@ -32,8 +32,8 @@ class BpeTokenizerTest {
     fun tokenizerSerializationPreservesVocabularyAndEncoding() {
         val tokenizer = BpeTokenizer.train(listOf("машинное обучение машинное обучение", "нейронная сеть"))
         val bytes = ByteArrayOutputStream()
-        DataOutputStream(bytes).use(tokenizer::writeTo)
-        val restored = DataInputStream(ByteArrayInputStream(bytes.toByteArray())).use(BpeTokenizer::readFrom)
+        DataOutputStream(bytes).use { tokenizer.writeTo(it) }
+        val restored = DataInputStream(ByteArrayInputStream(bytes.toByteArray())).use { BpeTokenizer.readFrom(it) }
         val sample = "машинное обучение — тест 🤖"
         assertArrayEquals(tokenizer.encode(sample), restored.encode(sample))
         assertEquals(tokenizer.decode(tokenizer.encode(sample)), restored.decode(restored.encode(sample)))
