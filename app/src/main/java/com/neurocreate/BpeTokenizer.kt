@@ -101,7 +101,7 @@ class BpeTokenizer private constructor(
                     .toMutableList()
             }.toMutableList()
             val learned = ArrayList<Pair<Int, Int>>(maxVocabSize - BASE_VOCAB_SIZE)
-            repeat(maxVocabSize - BASE_VOCAB_SIZE) {
+            for (mergeRound in 0 until (maxVocabSize - BASE_VOCAB_SIZE)) {
                 val counts = HashMap<Long, Int>()
                 corpus.forEach { sequence ->
                     for (i in 0 until sequence.lastIndex) {
@@ -113,7 +113,7 @@ class BpeTokenizer private constructor(
                     .asSequence()
                     .filter { it.value >= minPairFrequency }
                     .maxWithOrNull(compareBy<Map.Entry<Long, Int>> { it.value }.thenBy { -it.key })
-                    ?: return@repeat
+                    ?: break
                 val left = (best.key ushr 32).toInt()
                 val right = best.key.toInt()
                 val newId = BASE_VOCAB_SIZE + learned.size
