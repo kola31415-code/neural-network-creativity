@@ -126,7 +126,7 @@ private fun ChatFirstApp(directory: String) {
                         CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
                     }
                     2 -> Column(Modifier.padding(padding)) {
-                        NeuroCreateApp({ uri -> readNumericCsv(context, uri) }, startOnTraining = true)
+                        NeuroCreateApp({ uri -> readNumericCsv(context, uri) }, startOnTraining = true, embedded = true, onBackToHub = { trainingMode = 0 })
                     }
                     else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
