@@ -343,7 +343,12 @@ class CharacterLanguageModel private constructor(
             var blocks = 0
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
-                    if (shouldStop()) return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                    if (shouldStop()) {
+                        require(history.isNotEmpty()) {
+                            "Обучение остановлено до первой завершённой эпохи. Случайные веса не сохранены."
+                        }
+                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
+                    }
                     epoch++
                     var lossSum = 0.0
                     var correct = 0
@@ -447,6 +452,9 @@ class CharacterLanguageModel private constructor(
                         if (thermalPause > 0L) Thread.sleep(thermalPause)
                     }
                     if (count == 0) {
+                        require(history.isNotEmpty()) {
+                            "Обучение остановлено до первого обновления весов. Модель не сохранена."
+                        }
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history)
                     }
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
