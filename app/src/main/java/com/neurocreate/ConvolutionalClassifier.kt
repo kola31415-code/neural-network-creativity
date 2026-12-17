@@ -183,14 +183,15 @@ class ConvolutionalClassifier(config: CnnConfig) {
         var lastValidationAccuracy = 0.0
 
         val history = mutableListOf<CnnTrainingPoint>()
-        val order = training.indices.toList()
+        // Reuse one index buffer instead of allocating a new shuffled List each epoch.
+        val order = IntArray(training.size) { it }
         for (epoch in 1..epochs) {
             if (shouldStop()) break
             var lossSum = 0.0
             var correct = 0
             var processed = 0
-            val shuffled = order.shuffled(random)
-            for (index in shuffled) {
+            order.shuffle(random)
+            for (index in order) {
                 if (shouldStop()) break
                 val sample = training[index]
                 val pass = forward(sample.pixels)
