@@ -124,8 +124,8 @@ private fun ChatFirstApp(directory: String) {
                     Text("Конструктор и обучение", style = MaterialTheme.typography.headlineSmall)
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть учится продолжать текст посимвольно.")
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(prompt, { prompt = it.take(2000) }, label = { Text("Запрос пользователя") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                    OutlinedTextField(answer, { answer = it.take(2000) }, label = { Text("Ожидаемый ответ нейросети") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("Ожидаемый ответ (до 500 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(onClick = {
                         if (prompt.isBlank() || answer.isBlank()) error = "Заполни запрос и ожидаемый ответ."
                         else if (pairs.size >= 300 || pairs.sumOf { it.prompt.length + it.answer.length } + prompt.length + answer.length > 20000) error = "Лимит: 300 пар и 20 000 символов. Удали часть примеров."
