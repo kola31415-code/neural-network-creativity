@@ -31,6 +31,21 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun stoppingBeforeFirstEpochDoesNotReturnRandomModel() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("вопрос" to "ответ"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 0.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { true }
+            )
+        }
+    }
+
+    @Test
     fun trainingRejectsBlankQuestions() {
         assertThrows(IllegalArgumentException::class.java) {
             CharacterLanguageModel.train(
