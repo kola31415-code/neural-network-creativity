@@ -42,18 +42,21 @@ class BpeTokenizer private constructor(
             }
         }
         val bytes = ArrayList<Byte>(ids.size * 2)
-        fun appendToken(id: Int) {
+        val pending = ArrayDeque<Int>()
+        ids.forEach { pending.addLast(it) }
+        while (pending.isNotEmpty()) {
+            val id = pending.removeLast()
             when {
                 id in BYTE_OFFSET until BASE_VOCAB_SIZE -> bytes += (id - BYTE_OFFSET).toByte()
                 id >= BASE_VOCAB_SIZE -> {
-                    val merge = merges.getOrNull(id - BASE_VOCAB_SIZE) ?: return
-                    appendToken(merge.first)
-                    appendToken(merge.second)
+                    val merge = merges.getOrNull(id - BASE_VOCAB_SIZE) ?: continue
+                    // Push right first so the left side is decoded first.
+                    pending.addLast(merge.second)
+                    pending.addLast(merge.first)
                 }
                 else -> Unit // Special tokens are not part of visible text.
             }
         }
-        ids.forEach(::appendToken)
         return String(bytes.toByteArray(), StandardCharsets.UTF_8)
     }
 
