@@ -61,7 +61,7 @@ class CharacterLanguageModel private constructor(
             run { val z = bh[j] + wx[j][token] + dotProduct(wh[j], previous); if (!usesLiquidLayer) tanh(z) else { val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0))); previous[j] + 0.1 * (-previous[j] / tau[j] + gate * (equilibrium[j] - previous[j])) } }
         }
         val logits = DoubleArray(vocab) { j ->
-            by[j] + dotProduct(wy[j], h)
+            if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], h)
         }
         val maxLogit = logits.maxOrNull() ?: 0.0
         val probs = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
@@ -142,7 +142,7 @@ class CharacterLanguageModel private constructor(
             .filter { probabilities[it] > 0.0 }
             .sortedByDescending { probabilities[it] }
             .take(topK)
-        if (candidates.isEmpty()) return 0
+        if (candidates.isEmpty()) return tokenizer.endTokenId
         val recent = recentTokens.toSet()
         val adjusted = candidates.map { token ->
             var logit = ln(probabilities[token].coerceAtLeast(1e-12)) / temperature
@@ -412,7 +412,7 @@ class CharacterLanguageModel private constructor(
                                 state[j] + 0.1 * (-state[j] / tau[j] + gate * (equilibrium[j] - state[j]))
                             }
                         }
-                        val logits = DoubleArray(vocab) { j -> by[j] + dotProduct(wy[j], hidden) }
+                        val logits = DoubleArray(vocab) { j -> if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], hidden) }
                         val maxLogit = logits.maxOrNull() ?: 0.0
                         val expValues = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
                         val total = expValues.sum().coerceAtLeast(1e-300)
@@ -480,7 +480,7 @@ class CharacterLanguageModel private constructor(
                                     }
                                 }
                                 val logits = DoubleArray(vocab) { j ->
-                                    by[j] + dotProduct(wy[j], hidden)
+                                    if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], hidden)
                                 }
                                 val mx = logits.maxOrNull() ?: 0.0
                                 val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
