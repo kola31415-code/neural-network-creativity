@@ -299,10 +299,12 @@ class CharacterLanguageModel private constructor(
                 "Найдены одинаковые запросы с разными ответами. Уточни запросы или оставь один ожидаемый ответ для каждого."
             }
             val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
+            val tokenizer = BpeTokenizer.train(
+                cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer.take(500)) }
+            )
             val sequences = cleanData.map { (question, answer) ->
                 val promptIds = tokenizer.encode(CharacterTokens.questionPrompt(question))
-                val boundedAnswer = answer.take(500)
-                val answerIds = if (tokenizer.isLegacy) tokenizer.encode(boundedAnswer + "\n") else tokenizer.encode(boundedAnswer) + intArrayOf(BpeTokenizer.EOS_ID)
+                val answerIds = tokenizer.encode(answer.take(500)) + intArrayOf(BpeTokenizer.EOS_ID)
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
@@ -311,7 +313,6 @@ class CharacterLanguageModel private constructor(
             }
             require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
 
-            val tokenizer = BpeTokenizer.train(cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer.take(500)) })
             val vocab = tokenizer.vocabSize
             val random = Random.Default
             val wx = Array(hiddenSize) { DoubleArray(vocab) { random.nextDouble(-0.08, 0.08) } }
