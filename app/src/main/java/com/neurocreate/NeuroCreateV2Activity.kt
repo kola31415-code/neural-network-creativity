@@ -101,11 +101,11 @@ private fun ChatFirstApp(directory: String) {
     var generationTopK by remember { mutableIntStateOf(16) }
     var generationRepetitionPenalty by remember { mutableFloatStateOf(1.12f) }
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
-        background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
+        primary = Color(0xFFFFFFFF), secondary = Color(0xFFBDBDBD),
+        background = Color(0xFF000000), surface = Color(0xFF171717)
     )) {
         Scaffold(
-            topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF101426))) },
+            topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
                 NavigationBar {
                     listOf("Обучение", "Чат", "Модели", "Данные").forEachIndexed { i, label ->
@@ -118,7 +118,7 @@ private fun ChatFirstApp(directory: String) {
                     }
                 }
             },
-            containerColor = Color(0xFF0D1020)
+            containerColor = Color(0xFF000000)
         ) { padding ->
             when (tab) {
                 0 -> if (trainingMode == 1) {
@@ -153,7 +153,7 @@ private fun ChatFirstApp(directory: String) {
                         ElevatedCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Запрос: ${row.prompt}", style = MaterialTheme.typography.bodyMedium)
-                                Text("Ответ: ${row.answer}", color = Color(0xFF54D6C7))
+                                Text("Ответ: ${row.answer}", color = Color(0xFFBDBDBD))
                                 TextButton(onClick = { pairs = pairs.filterNot { it.id == row.id } }) { Text("Удалить") }
                             }
                         }
@@ -253,7 +253,7 @@ private fun ChatFirstApp(directory: String) {
                     Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
-                    Text(active?.name ?: "Модель не выбрана", color = Color(0xFF54D6C7))
+                    Text(active?.name ?: "Модель не выбрана", color = Color(0xFFBDBDBD))
                     TextButton(onClick = { promptLabExpanded = !promptLabExpanded }) {
                         Text(if (promptLabExpanded) "Скрыть Prompt Lab" else "Открыть Prompt Lab · параметры генерации")
                     }
@@ -295,14 +295,14 @@ private fun ChatFirstApp(directory: String) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(messages) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.user) Arrangement.End else Arrangement.Start) {
-                                Surface(color = if (line.user) Color(0xFF343052) else Color(0xFF20283A), shape = MaterialTheme.shapes.large) {
+                                Surface(color = if (line.user) Color(0xFF303030) else Color(0xFF242424), shape = MaterialTheme.shapes.large) {
                                     Text(line.text, Modifier.padding(12.dp))
                                 }
                             }
                         }
                     }
                     if (generating || benchmarking) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    benchmarkReport?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF54D6C7)) }
+                    benchmarkReport?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFBDBDBD)) }
                     OutlinedButton(
                         enabled = active?.model != null && !generating && !benchmarking,
                         onClick = {
@@ -448,7 +448,7 @@ private fun ChatFirstApp(directory: String) {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (benchmarking) "Проверка…" else "Проверить активную модель") }
-                    qualityReport?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF54D6C7)) }
+                    qualityReport?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFBDBDBD)) }
                     if (validationPairs.isNotEmpty()) {
                         Text("Проверочные примеры")
                         validationPairs.takeLast(10).forEachIndexed { index, row ->
@@ -481,7 +481,7 @@ private fun TokenDistribution(rows: List<PairRow>) {
                 Box(Modifier.weight(1f).height(9.dp)) {
                     Canvas(Modifier.fillMaxSize()) {
                         val maxCount = counts.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1
-                        drawRect(Color(0xFF9B8CFF), size = androidx.compose.ui.geometry.Size(size.width * entry.value / maxCount, size.height))
+                        drawRect(Color(0xFFFFFFFF), size = androidx.compose.ui.geometry.Size(size.width * entry.value / maxCount, size.height))
                     }
                 }
                 Text(" ${entry.value}", style = MaterialTheme.typography.labelSmall)
@@ -504,7 +504,7 @@ private fun LossChartV2(points: List<LanguageTrainingPoint>) {
             val y = size.height * (1.0 - (p.loss - minY) / range)
             if (i == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
         }
-        drawPath(path, Color(0xFF54D6C7), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+        drawPath(path, Color(0xFFBDBDBD), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
     }
 }
 
