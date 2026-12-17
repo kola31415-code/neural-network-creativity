@@ -276,7 +276,7 @@ class CharacterLanguageModel private constructor(
             val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
             val sequences = cleanData.map { (question, answer) ->
                 val promptIds = CharacterTokens.encode(CharacterTokens.questionPrompt(question))
-                val answerIds = CharacterTokens.encode(answer.take(500) + "\\n")
+                val answerIds = CharacterTokens.encode(answer.take(500) + "\n")
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
