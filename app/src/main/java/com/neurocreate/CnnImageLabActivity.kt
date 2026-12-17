@@ -241,8 +241,8 @@ private fun CnnImageLab(directory: File) {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF9B8CFF), secondary = Color(0xFF54D6C7),
-        background = Color(0xFF0D1020), surface = Color(0xFF171B2E)
+        primary = Color(0xFFFFFFFF), secondary = Color(0xFFBDBDBD),
+        background = Color(0xFF000000), surface = Color(0xFF171717)
     )) {
         Scaffold(
             topBar = { TopAppBar(title = { Text("CNN · изображения") }) }
