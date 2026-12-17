@@ -101,8 +101,12 @@ class CharacterLanguageModel private constructor(
                 samplingProbabilities[BpeTokenizer.UNK_ID] = 0.0
                 samplingProbabilities[BpeTokenizer.BOS_ID] = 0.0
             }
+            // Do not let a weakly learned EOS marker truncate a useful answer at its start.
+            if (result.length < MIN_GENERATED_CHARS) {
+                samplingProbabilities[tokenizer.endTokenId] = 0.0
+            }
             val next = sampleToken(samplingProbabilities, recentTokens, temperature, topK, repetitionPenalty, random)
-            if (next == tokenizer.endTokenId && (!tokenizer.isLegacy || result.isNotEmpty())) return result.toString().trim()
+            if (next == tokenizer.endTokenId) return result.toString().trim()
             recentTokens.addLast(next)
             if (recentTokens.size > 48) recentTokens.removeFirst()
             if (tokenizer.isLegacy) {
@@ -313,7 +317,10 @@ class CharacterLanguageModel private constructor(
             require(sequences.all { it.answerStart in 1 until it.tokens.size }) {
                 "Не удалось выделить ответ в обучающих данных."
             }
-            require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много символов. Сократи обучающую выборку." }
+            require(sequences.all { it.tokens.size <= 5_000 }) {
+                "Один пример слишком длинный для безопасного обучения на телефоне."
+            }
+            require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много токенов. Сократи обучающую выборку." }
 
             val vocab = tokenizer.vocabSize
             val random = Random.Default
