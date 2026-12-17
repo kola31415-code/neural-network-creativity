@@ -64,7 +64,12 @@ internal fun readNumericCsv(context: Context, uri: Uri): List<Pair<DoubleArray, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>, startOnTraining: Boolean = false) {
+internal fun NeuroCreateApp(
+    importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArray>>,
+    startOnTraining: Boolean = false,
+    embedded: Boolean = false,
+    onBackToHub: (() -> Unit)? = null
+) {
     var page by remember { mutableIntStateOf(if (startOnTraining) 1 else 0) }
     var architecture by remember { mutableStateOf("8,8") }
     var epochsText by remember { mutableStateOf("1000") }
@@ -112,20 +117,26 @@ internal fun NeuroCreateApp(importCsv: (Uri) -> List<Pair<DoubleArray, DoubleArr
     )) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text("Neuro Create") },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))
-                )
+                if (embedded) {
+                    TextButton(onClick = { onBackToHub?.invoke() }) { Text("← К выбору модели") }
+                } else {
+                    TopAppBar(
+                        title = { Text("Neuro Create") },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))
+                    )
+                }
             },
             bottomBar = {
-                NavigationBar {
-                    listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
-                        NavigationBarItem(
-                            selected = page == index,
-                            onClick = { page = index },
-                            icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
-                            label = { Text(label) }
-                        )
+                if (!embedded) {
+                    NavigationBar {
+                        listOf("Конструктор", "Обучение", "Результат").forEachIndexed { index, label ->
+                            NavigationBarItem(
+                                selected = page == index,
+                                onClick = { page = index },
+                                icon = { Text(listOf("⚙", "▶", "⌁")[index]) },
+                                label = { Text(label) }
+                            )
+                        }
                     }
                 }
             },
