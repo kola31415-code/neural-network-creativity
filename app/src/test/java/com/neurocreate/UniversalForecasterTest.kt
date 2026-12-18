@@ -15,25 +15,48 @@ class UniversalForecasterTest {
         assertEquals(1.0, numeric.modelWeights.values.sum(), 1e-9)
     }
 
-    @Test fun acceptsTimestampedNumericSeries() {
-        val result = UniversalForecaster().predict(listOf(
-            "2026-01-01T10:00:00Z | 10",
-            "2026-01-01T10:01:00Z | 11",
-            "2026-01-01T10:02:00Z | 12"
-        ))
-        assertNotNull(result.numeric)
-        assertEquals(3, result.numeric!!.observations)
-    }
-
     @Test fun automaticallySelectsEventForecasting() {
         val result = UniversalForecaster().predict(listOf("A", "B", "A", "B", "A"))
         assertNotNull(result.events)
         assertEquals("B", result.events!!.predictions.first().event)
     }
 
+    @Test fun reportsPastOnlyPrequentialError() {
+        // First forecast is made with equal weights, before any validation errors exist.
+        val result = UniversalForecaster().predict(listOf("0", "10", "0"), horizon = 1)
+        assertEquals(7.0, result.numeric!!.validationMae, 1e-9)
+    }
+
+    @Test fun weightsRemainNormalizedAndHaveUniformPrior() {
+        val result = UniversalForecaster().predict(listOf("1", "2", "3", "4", "5"))
+        assertEquals(1.0, result.numeric!!.modelWeights.values.sum(), 1e-9)
+        assertTrue(result.numeric!!.modelWeights.values.all { it >= 0.05 })
+    }
+
+    @Test fun constantSeriesProducesFiniteForecast() {
+        val result = UniversalForecaster().predict(listOf("4", "4", "4", "4"))
+        assertTrue(result.numeric!!.points.all {
+            it.value.isFinite() && it.lowerBound.isFinite() && it.upperBound.isFinite()
+        })
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMixedNumericAndEventRows() {
         UniversalForecaster().predict(listOf("10", "11", "meeting"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTimestampedNumericSeriesUntilTimeAwareSupportExists() {
+        UniversalForecaster().predict(listOf(
+            "2026-01-01T10:00:00Z | 10",
+            "2026-01-01T10:01:00Z | 11",
+            "2026-01-01T10:02:00Z | 12"
+        ))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnreasonablyLargeValues() {
+        UniversalForecaster().predict(listOf("1e200", "1e200", "1e200"))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -44,10 +67,5 @@ class UniversalForecasterTest {
     @Test(expected = IllegalArgumentException::class)
     fun rejectsInvalidHorizon() {
         UniversalForecaster().predict(listOf("1", "2", "3"), 21)
-    }
-
-    @Test fun constantSeriesProducesFiniteForecast() {
-        val result = UniversalForecaster().predict(listOf("4", "4", "4", "4"))
-        assertTrue(result.numeric!!.points.all { it.value.isFinite() && it.lowerBound.isFinite() && it.upperBound.isFinite() })
     }
 }
