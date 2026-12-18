@@ -506,11 +506,9 @@ class CharacterLanguageModel private constructor(
                                 hidden to DoubleArray(vocab) { exps[it] / sum }
                             }
                             states[t] = h; probs[t] = p
-                            val target = sequence[t]
-                            // Only the answer-token count is needed here. Loss and
-                            // accuracy are evaluated once after the block using final weights.
                         }
 
+                        // Loss and accuracy are evaluated once per block using final weights.
                         count += sequence.size - answerStart
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
                         val gwh = Array(hiddenSize) { DoubleArray(hiddenSize) }
