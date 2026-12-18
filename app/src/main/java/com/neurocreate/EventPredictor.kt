@@ -24,6 +24,9 @@ class EventPredictor(private val maxContext: Int = 4) {
         }
         val knownTimes = observations.mapNotNull { it.timestampMillis }
         require(knownTimes.zipWithNext().all { (a, b) -> b >= a }) { "Временные метки должны идти в хронологическом порядке." }
+        require(knownTimes.zipWithNext().all { (a, b) ->
+            runCatching { Math.subtractExact(b, a) }.isSuccess
+        }) { "Интервал между временными метками слишком велик для расчёта в миллисекундах." }
         val normalized = observations.map { it.label.lowercase() }
 
         var selected: Pair<Int, List<Int>>? = null
