@@ -53,7 +53,12 @@ class ConvolutionalClassifierTest {
         )
         var callbacks = 0
 
-        val history = model.train(samples, epochs = 3, onProgress = { callbacks++ })
+        val history = model.train(
+            training = samples.take(2),
+            validation = samples.drop(2),
+            epochs = 3,
+            onProgress = { callbacks++ }
+        )
 
         assertEquals(3, history.size)
         assertEquals(3, callbacks)
@@ -74,6 +79,10 @@ class ConvolutionalClassifierTest {
 
         val history = model.train(
             training = samples,
+            validation = listOf(
+                CnnImage(DoubleArray(12 * 12) { 0.1 }, 0),
+                CnnImage(DoubleArray(12 * 12) { 0.9 }, 1)
+            ),
             epochs = 3,
             cooldownMillis = { cooldownChecks++; 0L }
         )
@@ -115,6 +124,7 @@ class ConvolutionalClassifierTest {
 
         val history = model.train(
             training = listOf(sample),
+            validation = listOf(CnnImage(DoubleArray(144) { 0.25 }, 0)),
             epochs = 5,
             shouldStop = { true }
         )
