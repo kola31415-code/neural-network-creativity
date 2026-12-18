@@ -7,22 +7,44 @@ import org.junit.Test
 class EventPredictorTest {
     @Test fun predictsNextEventFromRepeatedContext() {
         val result = EventPredictor(maxContext = 2).predict(listOf("A", "B", "C", "A", "B"))
-        assertEquals(1, result.size)
-        assertEquals("C", result.first().event)
-        assertEquals(1.0, result.first().probability, 1e-9)
-        assertEquals(1, result.first().observations)
+        assertEquals(1, result.predictions.size)
+        assertEquals("C", result.predictions.first().event)
+        assertEquals(1.0, result.predictions.first().probability, 1e-9)
+        assertEquals(1, result.predictions.first().observations)
+        assertEquals(2, result.contextLength)
     }
-
     @Test fun backsOffToShorterContext() {
         val result = EventPredictor(maxContext = 3).predict(listOf("A", "B", "C", "D", "C"))
-        assertTrue(result.isNotEmpty())
-        assertEquals("D", result.first().event)
+        assertTrue(result.predictions.isNotEmpty())
+        assertEquals("D", result.predictions.first().event)
+        assertEquals(1, result.contextLength)
     }
-
-    @Test fun returnsEmptyWhenNoTransitionMatchesHistorySuffix() {
-        assertTrue(EventPredictor(maxContext = 2).predict(listOf("A", "B", "C", "X", "Y")).isEmpty())
+    @Test fun returnsNoGuessWhenNoTransitionMatches() {
+        assertTrue(EventPredictor(maxContext = 2).predict(listOf("A", "B", "C", "X", "Y")).predictions.isEmpty())
     }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsTooFewEvents() { EventPredictor().predict(listOf("A", "B")) }
+    @Test fun calculatesMedianTimeToNextEvent() {
+        val result = EventPredictor(maxContext = 1).predict(listOf(
+            "2026-01-01T10:00:00Z | A", "2026-01-01T10:05:00Z | B",
+            "2026-01-01T10:10:00Z | A", "2026-01-01T10:16:00Z | B",
+            "2026-01-01T10:20:00Z | A"
+        ))
+        assertEquals(330_000L, result.predictions.first { it.event == "B" }.medianDelayMillis)
+        assertTrue(result.timingRegularityPercent != null)
+    }
+    @Test fun acceptsOffsetTimestampsAndCaseInsensitiveEvents() {
+        val result = EventPredictor(maxContext = 1).predict(listOf(
+            "2026-01-01T10:00:00+02:00 | Start", "2026-01-01T10:01:00+02:00 | Work",
+            "2026-01-01T10:02:00+02:00 | start", "2026-01-01T10:03:00+02:00 | Work",
+            "2026-01-01T10:04:00+02:00 | START"
+        ))
+        assertEquals("Work", result.predictions.first().event)
+        assertEquals(1.0, result.predictions.first().probability, 1e-9)
+    }
+    @Test(expected = IllegalArgumentException::class) fun rejectsOutOfOrderTimestamps() {
+        EventPredictor().predict(listOf("2026-01-01T10:02:00Z | A", "2026-01-01T10:01:00Z | B", "2026-01-01T10:03:00Z | C"))
+    }
+    @Test(expected = IllegalArgumentException::class) fun rejectsInvalidTimestamp() {
+        EventPredictor().predict(listOf("not-a-date | A", "B", "C"))
+    }
+    @Test(expected = IllegalArgumentException::class) fun rejectsTooFewEvents() { EventPredictor().predict(listOf("A", "B")) }
 }
