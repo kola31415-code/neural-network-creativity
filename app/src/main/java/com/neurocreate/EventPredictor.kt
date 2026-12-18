@@ -1,35 +1,82 @@
 package com.neurocreate
 
-/** Offline next-event prediction using observed transitions and context backoff. */
-data class EventPrediction(val event: String, val probability: Double, val observations: Int)
+import java.time.Instant
+import java.time.OffsetDateTime
+import kotlin.math.sqrt
 
-class EventPredictor(private val maxContext: Int = 3) {
+data class EventPrediction(val event: String, val probability: Double, val observations: Int, val medianDelayMillis: Long?)
+data class EventForecast(val predictions: List<EventPrediction>, val contextLength: Int, val matchedTransitions: Int, val timingRegularityPercent: Double?)
+
+/** Offline sequence forecaster with context backoff and robust time-to-event estimates. */
+class EventPredictor(private val maxContext: Int = 4) {
+    private data class Observation(val label: String, val timestampMillis: Long?)
     init { require(maxContext in 1..8) }
 
-    fun predict(history: List<String>, limit: Int = 3): List<EventPrediction> {
-        require(limit in 1..20)
-        val events = history.map { it.trim() }.filter { it.isNotEmpty() }
-        require(events.size >= 3) { "Нужно минимум три события." }
-        require(events.size <= 10_000) { "Слишком много событий (максимум 10 000)." }
-        val normalized = events.map { it.lowercase() }
+    fun predict(history: List<String>, limit: Int = 3): EventForecast {
+        require(limit in 1..10)
+        require(history.size <= 10_000) { "Слишком много событий (максимум 10 000)." }
+        val observations = history.mapNotNull { parseObservation(it) }
+        require(observations.size >= 3) { "Нужно минимум три непустых события." }
+        val knownTimes = observations.mapNotNull { it.timestampMillis }
+        require(knownTimes.zipWithNext().all { (a, b) -> b >= a }) { "Временные метки должны идти в хронологическом порядке." }
+        val normalized = observations.map { it.label.lowercase() }
+
         for (contextSize in minOf(maxContext, normalized.size - 1) downTo 1) {
             val context = normalized.takeLast(contextSize)
-            val counts = linkedMapOf<String, Pair<String, Int>>()
-            for (index in contextSize until normalized.size) {
-                if (normalized.subList(index - contextSize, index) == context) {
-                    val key = normalized[index]
-                    val current = counts[key]
-                    counts[key] = (current?.first ?: events[index]) to ((current?.second ?: 0) + 1)
-                }
+            val matches = (contextSize until normalized.size).filter { index ->
+                normalized.subList(index - contextSize, index) == context
             }
-            if (counts.isNotEmpty()) {
-                val total = counts.values.sumOf { it.second }
-                return counts.values
-                    .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
-                    .take(limit)
-                    .map { (label, count) -> EventPrediction(label, count.toDouble() / total, count) }
+            if (matches.isEmpty()) continue
+            val grouped = matches.groupBy { normalized[it] }
+            val predictions = grouped.entries
+                .sortedWith(compareByDescending<Map.Entry<String, List<Int>>> { it.value.size }.thenBy { it.key })
+                .take(limit)
+                .map { (_, indices) ->
+                    val delays = indices.mapNotNull { index ->
+                        val before = observations[index - 1].timestampMillis
+                        val after = observations[index].timestampMillis
+                        if (before != null && after != null && after >= before) after - before else null
+                    }
+                    EventPrediction(observations[indices.first()].label, indices.size.toDouble() / matches.size, indices.size, median(delays))
+                }
+            val allDelays = matches.mapNotNull { index ->
+                val before = observations[index - 1].timestampMillis
+                val after = observations[index].timestampMillis
+                if (before != null && after != null && after >= before) after - before else null
+            }
+            return EventForecast(predictions, contextSize, matches.size, regularity(allDelays))
+        }
+        return EventForecast(emptyList(), 0, 0, null)
+    }
+
+    private fun parseObservation(raw: String): Observation? {
+        val line = raw.trim()
+        if (line.isEmpty()) return null
+        val separator = line.indexOf('|')
+        if (separator < 0) return Observation(line, null)
+        val timestampText = line.substring(0, separator).trim()
+        val label = line.substring(separator + 1).trim()
+        require(timestampText.isNotEmpty() && label.isNotEmpty()) { "Строка с датой должна иметь формат «дата-время | событие»." }
+        val timestamp = try { Instant.parse(timestampText).toEpochMilli() } catch (_: Exception) {
+            try { OffsetDateTime.parse(timestampText).toInstant().toEpochMilli() } catch (_: Exception) {
+                throw IllegalArgumentException("Не удалось распознать дату: $timestampText. Используй ISO-8601.")
             }
         }
-        return emptyList()
+        return Observation(label, timestamp)
+    }
+
+    private fun median(values: List<Long>): Long? {
+        if (values.isEmpty()) return null
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[middle] else sorted[middle - 1] / 2 + sorted[middle] / 2
+    }
+
+    private fun regularity(delays: List<Long>): Double? {
+        if (delays.size < 2) return null
+        val mean = delays.average()
+        if (mean <= 0.0) return null
+        val variance = delays.map { (it - mean) * (it - mean) }.average()
+        return (100.0 * (1.0 - sqrt(variance) / mean)).coerceIn(0.0, 100.0)
     }
 }
