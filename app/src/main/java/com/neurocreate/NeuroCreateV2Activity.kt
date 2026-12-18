@@ -482,7 +482,7 @@ private fun EventPredictionScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Универсальный прогноз", style = MaterialTheme.typography.headlineSmall)
-        Text("Числа: одно значение на строку, например 12, 14, 16. События: одно событие на строку. Время можно добавить как ISO-8601 дата-время | значение или событие.")
+        Text("Числа: одно значение на строку, например 12, 14, 16. События: одно событие на строку. Для событий можно добавить ISO-8601 дата-время | событие; числовой прогноз пока считает наблюдения равноотстоящими шагами.")
         OutlinedTextField(
             value = historyText,
             onValueChange = { historyText = it.take(12000); forecast = null },
