@@ -432,12 +432,14 @@ class CharacterLanguageModel private constructor(
                                 state[j] + 0.1 * (-state[j] / tau[j] + gate * (equilibrium[j] - state[j]))
                             }
                         }
-                        val logits = DoubleArray(vocab) { j -> if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], hidden) }
-                        val maxLogit = logits.maxOrNull() ?: 0.0
-                        val expValues = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
-                        val total = expValues.sum().coerceAtLeast(1e-300)
-                        val probabilities = DoubleArray(vocab) { expValues[it] / total }
                         if (t >= answerStart) {
+                            val logits = DoubleArray(vocab) { j ->
+                                if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], hidden)
+                            }
+                            val maxLogit = logits.maxOrNull() ?: 0.0
+                            val expValues = logits.map { exp((it - maxLogit).coerceIn(-60.0, 0.0)) }
+                            val total = expValues.sum().coerceAtLeast(1e-300)
+                            val probabilities = DoubleArray(vocab) { expValues[it] / total }
                             val target = sequence[t]
                             lossTotal -= ln(probabilities[target].coerceAtLeast(1e-12))
                             if (probabilities.indices.maxByOrNull { probabilities[it] } == target) correctTotal++
