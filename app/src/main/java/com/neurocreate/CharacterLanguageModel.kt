@@ -484,28 +484,32 @@ class CharacterLanguageModel private constructor(
                             break
                         }
                         val states = Array(sequence.size) { DoubleArray(hiddenSize) }
-                        val probs = Array(sequence.size) { DoubleArray(vocab) }
+                        // Prompt states are retained for BPTT, but only answer-token
+                        // distributions are needed for supervised loss and gradients.
+                        val probs = Array(sequence.size) {
+                            if (it >= answerStart) DoubleArray(vocab) else DoubleArray(0)
+                        }
                         val gates = Array(sequence.size) { DoubleArray(hiddenSize) }
                         for (t in 1 until sequence.size) {
                             val prev = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
-                            val (h, p) = run {
-                                val hidden = DoubleArray(hiddenSize) { j ->
-                                    val z = bh[j] + wx[j][sequence[t - 1]] + dotProduct(wh[j], prev)
-                                    if (!useLiquidLayer) tanh(z) else {
-                                        val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
-                                        gates[t][j] = gate
-                                        prev[j] + 0.1 * (-prev[j] / tau[j] + gate * (equilibrium[j] - prev[j]))
-                                    }
+                            val hidden = DoubleArray(hiddenSize) { j ->
+                                val z = bh[j] + wx[j][sequence[t - 1]] + dotProduct(wh[j], prev)
+                                if (!useLiquidLayer) tanh(z) else {
+                                    val gate = 1.0 / (1.0 + exp(-z.coerceIn(-40.0, 40.0)))
+                                    gates[t][j] = gate
+                                    prev[j] + 0.1 * (-prev[j] / tau[j] + gate * (equilibrium[j] - prev[j]))
                                 }
+                            }
+                            states[t] = hidden
+                            if (t >= answerStart) {
                                 val logits = DoubleArray(vocab) { j ->
                                     if (!tokenizer.isLegacy && j < BpeTokenizer.BOS_ID + 1) -60.0 else by[j] + dotProduct(wy[j], hidden)
                                 }
                                 val mx = logits.maxOrNull() ?: 0.0
                                 val exps = logits.map { exp((it - mx).coerceIn(-60.0, 0.0)) }
                                 val sum = exps.sum().coerceAtLeast(1e-300)
-                                hidden to DoubleArray(vocab) { exps[it] / sum }
+                                probs[t] = DoubleArray(vocab) { exps[it] / sum }
                             }
-                            states[t] = h; probs[t] = p
                         }
 
                         // Loss and accuracy are evaluated once per block using final weights.
