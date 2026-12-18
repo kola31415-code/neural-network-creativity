@@ -9,6 +9,7 @@ data class EventForecast(val predictions: List<EventPrediction>, val contextLeng
 
 /** Offline sequence forecaster with context backoff and robust time-to-event estimates. */
 class EventPredictor(private val maxContext: Int = 4) {
+    private companion object { const val MIN_CONTEXT_SUPPORT = 2 }
     private data class Observation(val label: String, val timestampMillis: Long?)
     init { require(maxContext in 1..8) }
 
@@ -21,31 +22,44 @@ class EventPredictor(private val maxContext: Int = 4) {
         require(knownTimes.zipWithNext().all { (a, b) -> b >= a }) { "Временные метки должны идти в хронологическом порядке." }
         val normalized = observations.map { it.label.lowercase() }
 
+        var selected: Pair<Int, List<Int>>? = null
+        var fallback: Pair<Int, List<Int>>? = null
         for (contextSize in minOf(maxContext, normalized.size - 1) downTo 1) {
             val context = normalized.takeLast(contextSize)
             val matches = (contextSize until normalized.size).filter { index ->
                 normalized.subList(index - contextSize, index) == context
             }
             if (matches.isEmpty()) continue
-            val grouped = matches.groupBy { normalized[it] }
-            val predictions = grouped.entries
-                .sortedWith(compareByDescending<Map.Entry<String, List<Int>>> { it.value.size }.thenBy { it.key })
-                .take(limit)
-                .map { (_, indices) ->
-                    val delays = indices.mapNotNull { index ->
-                        val before = observations[index - 1].timestampMillis
-                        val after = observations[index].timestampMillis
-                        if (before != null && after != null && after >= before) after - before else null
-                    }
-                    EventPrediction(observations[indices.first()].label, indices.size.toDouble() / matches.size, indices.size, median(delays))
-                }
-            val allDelays = matches.mapNotNull { index ->
-                val before = observations[index - 1].timestampMillis
-                val after = observations[index].timestampMillis
-                if (before != null && after != null && after >= before) after - before else null
+            if (fallback == null) fallback = contextSize to matches
+            // Prefer a longer context when it has repeat evidence. If it occurs only once,
+            // back off to a shorter context with multiple observations instead of reporting
+            // a misleading 100% frequency from a single example.
+            if (matches.size >= MIN_CONTEXT_SUPPORT) {
+                selected = contextSize to matches
+                break
             }
-            return EventForecast(predictions, contextSize, matches.size, regularity(allDelays))
         }
+
+        val (selectedContextLength, matches) = selected ?: fallback
+            ?: return EventForecast(emptyList(), 0, 0, null)
+        val grouped = matches.groupBy { normalized[it] }
+        val predictions = grouped.entries
+            .sortedWith(compareByDescending<Map.Entry<String, List<Int>>> { it.value.size }.thenBy { it.key })
+            .take(limit)
+            .map { (_, indices) ->
+                val delays = indices.mapNotNull { index ->
+                    val before = observations[index - 1].timestampMillis
+                    val after = observations[index].timestampMillis
+                    if (before != null && after != null && after >= before) after - before else null
+                }
+                EventPrediction(observations[indices.first()].label, indices.size.toDouble() / matches.size, indices.size, median(delays))
+            }
+        val allDelays = matches.mapNotNull { index ->
+            val before = observations[index - 1].timestampMillis
+            val after = observations[index].timestampMillis
+            if (before != null && after != null && after >= before) after - before else null
+        }
+        return EventForecast(predictions, selectedContextLength, matches.size, regularity(allDelays))
         return EventForecast(emptyList(), 0, 0, null)
     }
 
