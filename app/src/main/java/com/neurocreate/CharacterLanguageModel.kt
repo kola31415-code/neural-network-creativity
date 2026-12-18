@@ -471,8 +471,6 @@ class CharacterLanguageModel private constructor(
                         return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
                     }
                     epoch++
-                    var lossSum = 0.0
-                    var correct = 0
                     var count = 0
                     var stopRequested = false
                     val miniBatchSize = 4
@@ -509,13 +507,11 @@ class CharacterLanguageModel private constructor(
                             }
                             states[t] = h; probs[t] = p
                             val target = sequence[t]
-                            if (t >= answerStart) {
-                                lossSum -= ln(p[target].coerceAtLeast(1e-12))
-                                if (p.indices.maxByOrNull { p[it] } == target) correct++
-                                count++
-                            }
+                            // Only the answer-token count is needed here. Loss and
+                            // accuracy are evaluated once after the block using final weights.
                         }
 
+                        count += sequence.size - answerStart
                         val gwx = Array(hiddenSize) { DoubleArray(vocab) }
                         val gwh = Array(hiddenSize) { DoubleArray(hiddenSize) }
                         val gbh = DoubleArray(hiddenSize)
