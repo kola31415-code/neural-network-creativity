@@ -306,14 +306,17 @@ class CharacterLanguageModel private constructor(
                 "Найдены одинаковые запросы с разными ответами. Уточни запросы или оставь один ожидаемый ответ для каждого."
             }
             val cleanData = normalizedData.distinctBy { it.first.lowercase() to it.second.lowercase() }
-            val rawCharacterCount = cleanData.sumOf { (question, answer) -> CharacterTokens.questionPrompt(question).length + answer.take(500).length }
+            require(cleanData.all { (_, answer) -> answer.length <= 500 }) {
+                "Ответ не должен превышать 500 символов. Сократи ответ, чтобы он не обрезался при обучении."
+            }
+            val rawCharacterCount = cleanData.sumOf { (question, answer) -> CharacterTokens.questionPrompt(question).length + answer.length }
             require(rawCharacterCount <= 30_000) { "Слишком много исходного текста для построения BPE-словаря. Сократи набор до 30 000 символов." }
             val tokenizer = BpeTokenizer.train(
-                cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer.take(500)) }
+                cleanData.flatMap { (question, answer) -> listOf(CharacterTokens.questionPrompt(question), answer) }
             )
             val sequences = cleanData.map { (question, answer) ->
                 val promptIds = tokenizer.encode(CharacterTokens.questionPrompt(question))
-                val answerIds = tokenizer.encode(answer.take(500)) + intArrayOf(BpeTokenizer.EOS_ID)
+                val answerIds = tokenizer.encode(answer) + intArrayOf(BpeTokenizer.EOS_ID)
                 LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
             }.filter { it.tokens.size >= 3 }
             require(sequences.isNotEmpty()) { "Добавь хотя бы один непустой ответ." }
