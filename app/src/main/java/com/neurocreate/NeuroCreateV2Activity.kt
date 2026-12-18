@@ -250,7 +250,6 @@ private fun ChatFirstApp(directory: String) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
                 }
-                }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFFBDBDBD))
                     TextButton(onClick = { promptLabExpanded = !promptLabExpanded }) {
