@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -309,6 +311,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                             error = null
                             status = "Обучение CNN на устройстве…"
                             scope.launch {
+                                val trainingContext = currentCoroutineContext()
                                 try {
                                     val model = withContext(Dispatchers.Default) {
                                         val indices = classes.withIndex().associate { it.value to it.index }
@@ -326,7 +329,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                             training = trainingSamples.flatMap { sample -> sample.views.map { CnnImage(it, indices.getValue(sample.label)) } },
                                             validation = validationSamples.flatMap { sample -> sample.views.map { CnnImage(it, indices.getValue(sample.label)) } },
                                             epochs = plannedEpochs,
-                                            shouldStop = { stopSignal.get() },
+                                            shouldStop = { stopSignal.get() || !trainingContext.isActive },
                                             onProgress = { point ->
                                                 scope.launch {
                                                     progress = point.epoch
