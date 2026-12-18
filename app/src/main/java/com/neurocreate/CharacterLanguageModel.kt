@@ -530,17 +530,16 @@ class CharacterLanguageModel private constructor(
                             // contribute a supervised loss. Gradients still flow backward through
                             // prompt states via 'future'.
                             val isAnswerToken = t >= answerStart
-                            val dlogits = DoubleArray(vocab) { j ->
-                                if (!isAnswerToken) 0.0 else probs[t][j] - if (j == target) 1.0 else 0.0
-                            }
-                            for (j in 0 until vocab) {
-                                gby[j] += dlogits[j]
-                                for (k in 0 until hiddenSize) gwy[j][k] += dlogits[j] * states[t][k]
-                            }
-                            val dh = DoubleArray(hiddenSize) { k ->
-                                var outputGradient = future[k]
-                                for (j in 0 until vocab) outputGradient += wy[j][k] * dlogits[j]
-                                outputGradient
+                            val dh = future.copyOf()
+                            if (isAnswerToken) {
+                                for (j in 0 until vocab) {
+                                    val delta = probs[t][j] - if (j == target) 1.0 else 0.0
+                                    gby[j] += delta
+                                    for (k in 0 until hiddenSize) {
+                                        gwy[j][k] += delta * states[t][k]
+                                        dh[k] += wy[j][k] * delta
+                                    }
+                                }
                             }
                             val previousState = if (t == 1) DoubleArray(hiddenSize) else states[t - 1]
                             val dz = DoubleArray(hiddenSize) { k -> if (!useLiquidLayer) dh[k] * (1.0 - states[t][k] * states[t][k]) else dh[k] * 0.1 * (equilibrium[k] - previousState[k]) * gates[t][k] * (1.0 - gates[t][k]) }
