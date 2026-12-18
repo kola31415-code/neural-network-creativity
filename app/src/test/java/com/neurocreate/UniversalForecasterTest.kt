@@ -55,6 +55,16 @@ class UniversalForecasterTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun rejectsNonFiniteNumericRowsInsteadOfTreatingThemAsEvents() {
+        UniversalForecaster().predict(listOf("1", "NaN", "3"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInfiniteNumericRows() {
+        UniversalForecaster().predict(listOf("1", "Infinity", "3"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun rejectsUnreasonablyLargeValues() {
         UniversalForecaster().predict(listOf("1e200", "1e200", "1e200"))
     }
