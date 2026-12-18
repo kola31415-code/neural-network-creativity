@@ -475,51 +475,74 @@ private fun ChatFirstApp(directory: String) {
 @Composable
 private fun EventPredictionScreen() {
     var historyText by remember { mutableStateOf("") }
-    var forecast by remember { mutableStateOf<EventForecast?>(null) }
-    var message by remember { mutableStateOf("Добавь последовательность событий — приложение найдёт повторяющиеся переходы и оценит наиболее вероятное продолжение.") }
+    var forecast by remember { mutableStateOf<UniversalForecast?>(null) }
+    var message by remember { mutableStateOf("Вставь числовой ряд или последовательность событий. Тип данных определяется автоматически.") }
     Column(
         Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Предсказание следующего события", style = MaterialTheme.typography.headlineSmall)
-        Text("По одному событию на строку. Для анализа времени добавляй ISO-8601: дата-время | событие. Пример: 2026-12-18T08:00:00Z | завтрак.")
+        Text("Универсальный прогноз", style = MaterialTheme.typography.headlineSmall)
+        Text("Числа: одно значение на строку, например 12, 14, 16. События: одно событие на строку. Время можно добавить как ISO-8601 дата-время | значение или событие.")
         OutlinedTextField(
             value = historyText,
             onValueChange = { historyText = it.take(12000); forecast = null },
-            label = { Text("История событий") },
+            label = { Text("Исходные данные") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 5
         )
         Button(
             onClick = {
                 try {
-                    val events = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-                    forecast = EventPredictor().predict(events)
-                    message = if (forecast?.predictions.isNullOrEmpty()) {
-                        "Недостаточно повторяющихся переходов. Добавь больше событий, чтобы появились наблюдаемые закономерности."
+                    val rows = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                    forecast = UniversalForecaster().predict(rows)
+                    message = if (forecast?.numeric != null) {
+                        "Распознаны числовые данные. Использована комбинация нескольких методов, веса выбраны по проверке на истории."
+                    } else if (forecast?.events?.predictions.isNullOrEmpty()) {
+                        "Распознаны события, но повторяющихся переходов пока недостаточно для прогноза."
                     } else {
-                        "Найдено ${forecast?.matchedTransitions ?: 0} похожих переходов по контексту из ${forecast?.contextLength ?: 0} событий. Это не гарантия."
+                        "Распознаны события. Найдено ${forecast?.events?.matchedTransitions ?: 0} похожих переходов. Это не гарантия."
                     }
                 } catch (e: IllegalArgumentException) {
                     forecast = null
-                    message = e.message ?: "Проверь последовательность событий."
+                    message = e.message ?: "Проверь исходные данные."
                 }
             },
             enabled = historyText.lineSequence().count { it.isNotBlank() } >= 3,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Предсказать следующее событие") }
+        ) { Text("Построить прогноз") }
+
         Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
-        forecast?.predictions.orEmpty().forEachIndexed { index, item ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${index + 1}. ${item.event}", style = MaterialTheme.typography.titleMedium)
-                    Text("Частота в истории: ${"%.1f".format(item.probability * 100)}% · Совпадений: ${item.observations}")
-                    item.medianDelayMillis?.let { delay -> Text("Медианное время до события: ${formatEventDelay(delay)}") }
+
+        forecast?.numeric?.let { numeric ->
+            Text("Числовой прогноз · ${numeric.observations} наблюдений", style = MaterialTheme.typography.titleMedium)
+            numeric.points.forEach { point ->
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Шаг +${point.step}", style = MaterialTheme.typography.titleMedium)
+                        Text("Оценка: ${"%.3f".format(point.value)}")
+                        Text("Ориентировочный диапазон: ${"%.3f".format(point.lowerBound)} — ${"%.3f".format(point.upperBound)}")
+                    }
                 }
             }
+            Text("Веса методов: " + numeric.modelWeights.entries.joinToString(" · ") { "${it.key}: ${"%.0f".format(it.value * 100)}%" })
+            Text("Ошибка проверки на истории (MAE): ${"%.4f".format(numeric.validationMae)}")
+            Text("Диапазон — приближённая оценка разброса по небольшой проверочной истории, не гарантия покрытия.")
         }
-        forecast?.timingRegularityPercent?.let { Text("Регулярность временных интервалов: ${"%.0f".format(it)}%") }
-        Text("Частоты показывают закономерности в истории, а не достоверность прогноза.")
+
+        forecast?.events?.let { events ->
+            Text("Прогноз событий", style = MaterialTheme.typography.titleMedium)
+            events.predictions.forEachIndexed { index, item ->
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${index + 1}. ${item.event}", style = MaterialTheme.typography.titleMedium)
+                        Text("Частота в истории: ${"%.1f".format(item.probability * 100)}% · Совпадений: ${item.observations}")
+                        item.medianDelayMillis?.let { delay -> Text("Медианное время до события: ${formatEventDelay(delay)}") }
+                    }
+                }
+            }
+            events.timingRegularityPercent?.let { Text("Регулярность временных интервалов: ${"%.0f".format(it)}%") }
+        }
+        Text("Прогноз строится только по введённым данным. Он показывает статистические закономерности и неопределённость, а не достоверное знание будущего.")
     }
 }
 
