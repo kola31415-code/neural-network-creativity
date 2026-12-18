@@ -101,6 +101,7 @@ class BpeTokenizer private constructor(
         const val BYTE_OFFSET = 4
         const val BASE_VOCAB_SIZE = 260
         const val DEFAULT_MAX_VOCAB = 512
+        private const val MAX_MERGED_TOKEN_BYTES = 120_000
 
         fun train(
             texts: List<String>,
@@ -144,10 +145,21 @@ class BpeTokenizer private constructor(
             0 -> legacy(input.readUTF())
             1 -> {
                 val count = input.readInt().also { require(it in 0..(2_048 - BASE_VOCAB_SIZE)) }
+                val tokenByteLengths = IntArray(BASE_VOCAB_SIZE + count).apply {
+                    for (id in BYTE_OFFSET until BASE_VOCAB_SIZE) this[id] = 1
+                }
                 val merges = List(count) {
                     val left = input.readInt()
                     val right = input.readInt()
-                    require(left in 0 until BASE_VOCAB_SIZE + it && right in 0 until BASE_VOCAB_SIZE + it)
+                    require(left in BYTE_OFFSET until BASE_VOCAB_SIZE + it &&
+                        right in BYTE_OFFSET until BASE_VOCAB_SIZE + it) {
+                        "BPE-слияние ссылается на недопустимый токен."
+                    }
+                    val expandedLength = tokenByteLengths[left].toLong() + tokenByteLengths[right]
+                    require(expandedLength <= MAX_MERGED_TOKEN_BYTES) {
+                        "BPE-токен превышает безопасный размер."
+                    }
+                    tokenByteLengths[BASE_VOCAB_SIZE + it] = expandedLength.toInt()
                     left to right
                 }
                 BpeTokenizer(merges)
