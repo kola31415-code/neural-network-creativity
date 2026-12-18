@@ -352,6 +352,9 @@ class CharacterLanguageModel private constructor(
             var optimizerStep = 0
 
             fun update(grads: List<DoubleArray>) {
+                require(grads.all { row -> row.all(Double::isFinite) }) {
+                    "Обучение получило нечисловые градиенты. Веса модели не обновлены."
+                }
                 optimizerStep++
                 val normSquared = grads.sumOf { row -> row.sumOf { value -> value * value } }
                 val gradientNorm = kotlin.math.sqrt(normSquared)
