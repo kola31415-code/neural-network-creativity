@@ -60,7 +60,6 @@ class EventPredictor(private val maxContext: Int = 4) {
             if (before != null && after != null && after >= before) after - before else null
         }
         return EventForecast(predictions, selectedContextLength, matches.size, regularity(allDelays))
-        return EventForecast(emptyList(), 0, 0, null)
     }
 
     private fun parseObservation(raw: String): Observation? {
