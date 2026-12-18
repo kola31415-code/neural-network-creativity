@@ -46,8 +46,10 @@ class UniversalForecaster {
         }
     }
 
-    private fun numericValue(line: String): Double? =
-        line.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+    private fun numericValue(line: String): Double? {
+        val rawValue = if ('|' in line) line.substringAfterLast('|').trim() else line
+        return rawValue.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
 
     private fun forecastNumbers(values: List<Double>, horizon: Int): NumericForecast {
         require(values.all { it.isFinite() && kotlin.math.abs(it) <= MAX_ABSOLUTE_VALUE }) {
