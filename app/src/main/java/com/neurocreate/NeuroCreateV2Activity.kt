@@ -475,17 +475,17 @@ private fun ChatFirstApp(directory: String) {
 @Composable
 private fun EventPredictionScreen() {
     var historyText by remember { mutableStateOf("") }
-    var predictions by remember { mutableStateOf(emptyList<EventPrediction>()) }
+    var forecast by remember { mutableStateOf<EventForecast?>(null) }
     var message by remember { mutableStateOf("Добавь последовательность событий — приложение найдёт повторяющиеся переходы и оценит наиболее вероятное продолжение.") }
     Column(
         Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Предсказание следующего события", style = MaterialTheme.typography.headlineSmall)
-        Text("Вводи события в хронологическом порядке — по одному на строку.")
+        Text("По одному событию на строку. Для анализа времени добавляй ISO-8601: дата-время | событие. Пример: 2026-12-18T08:00:00Z | завтрак.")
         OutlinedTextField(
             value = historyText,
-            onValueChange = { historyText = it.take(12000); predictions = emptyList() },
+            onValueChange = { historyText = it.take(12000); forecast = null },
             label = { Text("История событий") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 5
@@ -494,14 +494,14 @@ private fun EventPredictionScreen() {
             onClick = {
                 try {
                     val events = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-                    predictions = EventPredictor().predict(events)
-                    message = if (predictions.isEmpty()) {
+                    forecast = EventPredictor().predict(events)
+                    message = if (forecast?.predictions.isNullOrEmpty()) {
                         "Недостаточно повторяющихся переходов. Добавь больше событий, чтобы появились наблюдаемые закономерности."
                     } else {
-                        "Оценка построена по ${events.size} событиям. Это статистическая закономерность в истории, а не гарантия."
+                        "Найдено ${forecast?.matchedTransitions ?: 0} похожих переходов по контексту из ${forecast?.contextLength ?: 0} событий. Это не гарантия."
                     }
                 } catch (e: IllegalArgumentException) {
-                    predictions = emptyList()
+                    forecast = null
                     message = e.message ?: "Проверь последовательность событий."
                 }
             },
@@ -509,14 +509,29 @@ private fun EventPredictionScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Предсказать следующее событие") }
         Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
-        predictions.forEachIndexed { index, item ->
+        forecast?.predictions.orEmpty().forEachIndexed { index, item ->
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("${index + 1}. ${item.event}", style = MaterialTheme.typography.titleMedium)
-                    Text("Наблюдаемая частота: ${"%.1f".format(item.probability * 100)}% · Совпадений: ${item.observations}")
+                    Text("Частота в истории: ${"%.1f".format(item.probability * 100)}% · Совпадений: ${item.observations}")
+                    item.medianDelayMillis?.let { delay -> Text("Медианное время до события: ${formatEventDelay(delay)}") }
                 }
             }
         }
+        forecast?.timingRegularityPercent?.let { Text("Регулярность временных интервалов: ${"%.0f".format(it)}%") }
+        Text("Частоты показывают закономерности в истории, а не достоверность прогноза.")
+    }
+}
+
+private fun formatEventDelay(millis: Long): String {
+    val minutes = millis / 60_000
+    val days = minutes / (24 * 60)
+    val hours = (minutes % (24 * 60)) / 60
+    val remainder = minutes % 60
+    return when {
+        days > 0 -> "${days} дн. ${hours} ч."
+        hours > 0 -> "${hours} ч. ${remainder} мин."
+        else -> "${remainder} мин."
     }
 }
 
