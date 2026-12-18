@@ -157,6 +157,25 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun streamedGenerationNeverExceedsRequestedCharacterLimit() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        var streamedCharacters = 0
+        val output = model.generate("привет", maxChars = 1, seed = 7L) {
+            streamedCharacters++
+        }
+        assertTrue(output.length <= 1)
+        assertTrue(streamedCharacters <= 1)
+    }
+
+    @Test
     fun generationDoesNotCollapseToOneCharacter() {
         val model = CharacterLanguageModel.train(
             data = listOf("привет" to "здравствуйте"),
