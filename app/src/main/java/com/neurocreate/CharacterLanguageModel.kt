@@ -78,13 +78,14 @@ class CharacterLanguageModel private constructor(
         seed: Long? = null,
         onToken: ((Char) -> Unit)? = null
     ): String {
-        require(prompt.isNotBlank())
-        require(prompt.length <= 1_900) { "Запрос не должен превышать 1 900 символов." }
+        val normalizedPrompt = prompt.trim()
+        require(normalizedPrompt.isNotBlank())
+        require(normalizedPrompt.length <= 1_900) { "Запрос не должен превышать 1 900 символов." }
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
         require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
         val limit = maxChars.coerceIn(1, 500)
-        val prefix = tokenizer.encode(CharacterTokens.questionPrompt(prompt))
+        val prefix = tokenizer.encode(CharacterTokens.questionPrompt(normalizedPrompt))
         require(prefix.isNotEmpty())
         var state = DoubleArray(hiddenSize)
         for (i in 0 until prefix.lastIndex) state = step(prefix[i], state).first
