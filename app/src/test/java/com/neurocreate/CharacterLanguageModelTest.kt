@@ -105,6 +105,23 @@ class CharacterLanguageModelTest {
         }
     }
     @Test
+    fun generationNormalizesWhitespaceLikeTrainingData() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("привет" to "здравствуйте"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertEquals(
+            model.generate("привет", maxChars = 20, seed = 17L),
+            model.generate(" привет ", maxChars = 20, seed = 17L)
+        )
+    }
+
+    @Test
     fun generationRejectsOverlongPromptsInsteadOfSilentlyTruncatingThem() {
         val model = CharacterLanguageModel.train(
             data = listOf("вопрос" to "ответ"),
