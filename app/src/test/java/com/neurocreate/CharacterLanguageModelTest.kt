@@ -46,6 +46,21 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun trainingRejectsAnswersLongerThanTheSupportedLimitInsteadOfTruncatingThem() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("вопрос" to "а".repeat(501)),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+
+    @Test
     fun trainingRejectsBlankQuestions() {
         assertThrows(IllegalArgumentException::class.java) {
             CharacterLanguageModel.train(
