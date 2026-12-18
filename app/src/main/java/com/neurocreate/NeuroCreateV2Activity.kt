@@ -126,7 +126,7 @@ private fun ChatFirstApp(directory: String) {
             when (tab) {
                 0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
-                    Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
+                    Text("Добавляй пары «вопрос — ответ» или вставляй обычный текст для обучения продолжению. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
