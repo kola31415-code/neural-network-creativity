@@ -464,6 +464,7 @@ private fun ChatFirstApp(directory: String) {
                     pairs.takeLast(100).forEachIndexed { i, p ->
                         Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
                     }
+                }
                 else -> EventPredictionScreen()
             }
         }
