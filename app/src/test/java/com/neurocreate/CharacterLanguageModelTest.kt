@@ -81,7 +81,7 @@ class CharacterLanguageModelTest {
             hiddenSize = 8,
             learningRate = 0.005,
             optimizer = Optimizer.SGD,
-            targetErrorPercent = 100.0,
+            targetErrorPercent = 50.0,
             onProgress = { _, _, _ -> },
             shouldStop = { false }
         )
