@@ -153,7 +153,7 @@ class ConvolutionalClassifier(config: CnnConfig) {
 
     fun train(
         training: List<CnnImage>,
-        validation: List<CnnImage> = training,
+        validation: List<CnnImage>,
         epochs: Int,
         onProgress: (CnnTrainingPoint) -> Unit = {},
         shouldStop: () -> Boolean = { false },
