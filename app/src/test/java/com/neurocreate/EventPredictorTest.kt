@@ -50,6 +50,11 @@ class EventPredictorTest {
         assertEquals("Work", result.predictions.first().event)
         assertEquals(1.0, result.predictions.first().probability, 1e-9)
     }
+    @Test(expected = IllegalArgumentException::class) fun rejectsMixedTimestampedAndUntimestampedEvents() {
+        EventPredictor().predict(listOf(
+            "2026-01-01T10:00:00Z | A", "B", "2026-01-01T10:02:00Z | C"
+        ))
+    }
     @Test(expected = IllegalArgumentException::class) fun rejectsOutOfOrderTimestamps() {
         EventPredictor().predict(listOf("2026-01-01T10:02:00Z | A", "2026-01-01T10:01:00Z | B", "2026-01-01T10:03:00Z | C"))
     }
