@@ -57,6 +57,39 @@ class BpeTokenizerTest {
     }
 
     @Test
+    fun tokenizerRejectsMergesThatReferenceSpecialTokens() {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use {
+            it.writeByte(1)
+            it.writeInt(1)
+            it.writeInt(BpeTokenizer.EOS_ID)
+            it.writeInt(BpeTokenizer.BYTE_OFFSET)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DataInputStream(ByteArrayInputStream(bytes.toByteArray())).use { BpeTokenizer.readFrom(it) }
+        }
+    }
+
+    @Test
+    fun tokenizerRejectsExponentialTokenExpansionInCorruptCheckpoints() {
+        val mergeCount = 17
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { output ->
+            output.writeByte(1)
+            output.writeInt(mergeCount)
+            repeat(mergeCount) { index ->
+                val previous = if (index == 0) BpeTokenizer.BYTE_OFFSET
+                    else BpeTokenizer.BASE_VOCAB_SIZE + index - 1
+                output.writeInt(previous)
+                output.writeInt(previous)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DataInputStream(ByteArrayInputStream(bytes.toByteArray())).use { BpeTokenizer.readFrom(it) }
+        }
+    }
+
+    @Test
     fun legacyCharacterTokenizerRemainsCompatible() {
         val alphabet = " абвг\n"
         val tokenizer = BpeTokenizer.legacy(alphabet)
