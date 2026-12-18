@@ -12,7 +12,7 @@ class CharacterLanguageModelTest {
     @Test
     fun trainingAndInferenceShareTheSameQuestionPromptFormat() {
         assertEquals("вопрос: что такое физика?\nответ:", CharacterTokens.questionPrompt("Что такое физика?"))
-        assertEquals(1_900, CharacterTokens.questionPrompt("x".repeat(2_000)).substringAfter("вопрос: ").substringBefore("\nответ:").length)
+        assertEquals(2_000, CharacterTokens.questionPrompt("x".repeat(2_000)).substringAfter("вопрос: ").substringBefore("\nответ:").length)
     }
 
     @Test
@@ -61,6 +61,21 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun trainingRejectsOverlongQuestionsInsteadOfTruncatingThem() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CharacterLanguageModel.train(
+                data = listOf("в".repeat(1_901) to "ответ"),
+                hiddenSize = 8,
+                learningRate = 0.005,
+                optimizer = Optimizer.SGD,
+                targetErrorPercent = 100.0,
+                onProgress = { _, _, _ -> },
+                shouldStop = { false }
+            )
+        }
+    }
+
+    @Test
     fun trainingRejectsBlankQuestions() {
         assertThrows(IllegalArgumentException::class.java) {
             CharacterLanguageModel.train(
@@ -89,6 +104,41 @@ class CharacterLanguageModelTest {
             )
         }
     }
+    @Test
+    fun generationRejectsOverlongPromptsInsteadOfSilentlyTruncatingThem() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("вопрос" to "ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            model.generate("в".repeat(1_901), maxChars = 10)
+        }
+    }
+
+    @Test
+    fun evaluationRejectsOverlongQuestionsAndAnswers() {
+        val model = CharacterLanguageModel.train(
+            data = listOf("вопрос" to "ответ"),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.SGD,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false }
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            model.evaluate(listOf("в".repeat(1_901) to "ответ"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            model.evaluate(listOf("вопрос" to "а".repeat(501)))
+        }
+    }
+
     @Test
     fun generationDoesNotCollapseToOneCharacter() {
         val model = CharacterLanguageModel.train(
