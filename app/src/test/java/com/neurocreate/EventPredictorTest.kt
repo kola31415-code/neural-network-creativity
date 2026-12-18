@@ -69,5 +69,8 @@ class EventPredictorTest {
     @Test(expected = IllegalArgumentException::class) fun rejectsInvalidTimestamp() {
         EventPredictor().predict(listOf("not-a-date | A", "B", "C"))
     }
+    @Test(expected = IllegalArgumentException::class) fun rejectsExcessiveEventText() {
+        EventPredictor().predict(listOf("A".repeat(500_001), "B".repeat(500_001), "C"))
+    }
     @Test(expected = IllegalArgumentException::class) fun rejectsTooFewEvents() { EventPredictor().predict(listOf("A", "B")) }
 }
