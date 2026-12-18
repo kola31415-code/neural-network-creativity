@@ -47,6 +47,7 @@ private fun ChatFirstApp(directory: String) {
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
     var tab by remember { mutableIntStateOf(0) }
     var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
+    var corpusText by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("Моя первая сеть") }
@@ -130,6 +131,31 @@ private fun ChatFirstApp(directory: String) {
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("Ожидаемый ответ (до 500 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Divider()
+                    Text("Обучение на обычном тексте", style = MaterialTheme.typography.titleMedium)
+                    Text("Вставь статью, заметку или несколько абзацев. Приложение разобьёт текст на фрагменты и создаст примеры продолжения — вручную составлять вопросы и ответы не нужно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                    OutlinedTextField(value = corpusText, onValueChange = { corpusText = it.take(6_000) }, label = { Text("Текст для обучения (до 6 000 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 5, maxLines = 10)
+                    Text("Символов: ${corpusText.length}/6000 · Текст будет добавлен к общей обучающей выборке.")
+                    OutlinedButton(enabled = !training && corpusText.isNotBlank(), onClick = {
+                        try {
+                            val generated = TextCorpusImporter.toTrainingPairs(corpusText)
+                            val existing = pairs.map { it.prompt.lowercase() to it.answer.lowercase() }.toSet()
+                            val additions = generated.filter { (q, a) -> (q.lowercase() to a.lowercase()) !in existing }
+                            val conflicts = additions.any { (q, a) -> pairs.any { it.prompt.equals(q, true) && !it.answer.equals(a, true) } }
+                            val totalChars = pairs.sumOf { it.prompt.length + it.answer.length } + additions.sumOf { it.first.length + it.second.length }
+                            if (generated.isEmpty()) error = "Добавь больше текста — нужно хотя бы два фрагмента."
+                            else if (conflicts) error = "Найдены одинаковые контексты с разными продолжениями. Удали конфликтующие данные или измени текст."
+                            else if (pairs.size + additions.size > 300 || totalChars > 20_000) error = "Не хватает места в выборке. Удали часть примеров перед добавлением текста."
+                            else if (additions.isEmpty()) error = "Этот текст уже есть в обучающей выборке."
+                            else {
+                                pairs = pairs + additions.map { (q, a) -> PairRow(System.nanoTime(), q, a) }
+                                corpusText = ""
+                                error = null
+                                status = "Добавлено фрагментов текста: ${additions.size}. Теперь можно обучать сеть."
+                            }
+                        } catch (e: IllegalArgumentException) { error = e.message ?: "Не удалось обработать текст." }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Добавить текст в обучающую выборку") }
+                    Divider()
                     Button(onClick = {
                         val cleanPrompt = prompt.trim()
                         val cleanAnswer = answer.trim()
@@ -390,8 +416,9 @@ private fun ChatFirstApp(directory: String) {
                 }
                 3 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
-                    Text("Количество обучающих пар: ${pairs.size}")
-                    Text("Количество символов в запросах: ${pairs.sumOf { it.prompt.length }}")
+                    Text("Количество обучающих примеров: ${pairs.size}")
+                    Text("В выборке могут быть как пары «вопрос — ответ», так и примеры продолжения обычного текста.")
+                    Text("Количество символов в запросах и контексте: ${pairs.sumOf { it.prompt.length }}")
                     Text("Количество символов в ожидаемых ответах: ${pairs.sumOf { it.answer.length }}")
                     Text("Частота символов в исходных данных")
                     TokenDistribution(pairs)
