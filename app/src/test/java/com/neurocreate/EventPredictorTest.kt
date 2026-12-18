@@ -55,6 +55,14 @@ class EventPredictorTest {
             "2026-01-01T10:00:00Z | A", "B", "2026-01-01T10:02:00Z | C"
         ))
     }
+    @Test(expected = IllegalArgumentException::class) fun rejectsTimestampIntervalsThatOverflowMillis() {
+        val first = java.time.Instant.ofEpochMilli(Long.MIN_VALUE)
+        val middle = java.time.Instant.EPOCH
+        val last = java.time.Instant.ofEpochMilli(Long.MAX_VALUE)
+        EventPredictor().predict(listOf(
+            "$first | A", "$middle | B", "$last | C"
+        ))
+    }
     @Test(expected = IllegalArgumentException::class) fun rejectsOutOfOrderTimestamps() {
         EventPredictor().predict(listOf("2026-01-01T10:02:00Z | A", "2026-01-01T10:01:00Z | B", "2026-01-01T10:03:00Z | C"))
     }
