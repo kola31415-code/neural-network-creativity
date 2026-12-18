@@ -22,8 +22,8 @@ data class UniversalForecast(
 )
 
 /**
- * Routes a simple input series to a suitable offline forecaster.
- * Numeric series use a validation-weighted ensemble; categorical sequences use EventPredictor.
+ * Offline router for numeric series and categorical event sequences.
+ * Numeric ensemble weights are learned from past-only errors; reported MAE is prequential.
  */
 class UniversalForecaster {
     fun predict(lines: List<String>, horizon: Int = 5): UniversalForecast {
@@ -33,59 +33,64 @@ class UniversalForecaster {
 
         val numericValues = clean.map(::numericValue)
         return when {
-            numericValues.all { it != null } -> UniversalForecast(
-                numeric = forecastNumbers(numericValues.filterNotNull(), horizon)
-            )
-            numericValues.all { it == null } -> UniversalForecast(
-                events = EventPredictor().predict(clean)
-            )
+            numericValues.all { it != null } -> {
+                require(clean.none { '|' in it }) {
+                    "Временные метки для числовых рядов пока не поддерживаются. Укажи только числа по одному на строку."
+                }
+                UniversalForecast(numeric = forecastNumbers(numericValues.filterNotNull(), horizon))
+            }
+            numericValues.all { it == null } -> UniversalForecast(events = EventPredictor().predict(clean))
             else -> throw IllegalArgumentException(
                 "Смешаны числа и текстовые события. Используй один тип данных за один прогноз."
             )
         }
     }
 
-    private fun numericValue(line: String): Double? {
-        val value = if ('|' in line) line.substringAfterLast('|').trim() else line
-        return value.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
-    }
+    private fun numericValue(line: String): Double? =
+        line.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 
     private fun forecastNumbers(values: List<Double>, horizon: Int): NumericForecast {
-        require(values.all { it.isFinite() }) { "Числа должны быть конечными значениями." }
-        val names = listOf("Последнее значение", "Среднее", "Линейный тренд", "Экспоненциальное сглаживание")
-        val validationPredictions = names.associateWith { mutableListOf<Double>() }
-        val actuals = mutableListOf<Double>()
+        require(values.all { it.isFinite() && kotlin.math.abs(it) <= MAX_ABSOLUTE_VALUE }) {
+            "Значения должны быть конечными числами по модулю не больше 1e100."
+        }
 
-        // Walk-forward validation in O(n): never shuffle a time series or repeatedly scan its prefixes.
+        val names = listOf(
+            "Последнее значение",
+            "Среднее",
+            "Линейный тренд",
+            "Экспоненциальное сглаживание"
+        )
+        val historicalErrors = names.associateWith { mutableListOf<Double>() }
+        val ensembleResiduals = mutableListOf<Double>()
+        val magnitude = (values.sumOf { kotlin.math.abs(it) } / values.size).coerceAtLeast(1.0)
+
         var prefixSum = values[0] + values[1]
         var smoothed = 0.3 * values[1] + 0.7 * values[0]
+
+        // Prequential walk-forward: each validation prediction only uses errors observed earlier.
         for (origin in 2 until values.size) {
             val last = values[origin - 1]
-            val average = prefixSum / origin
-            val drift = (last - values[0]) / (origin - 1)
-            validationPredictions.getValue(names[0]).add(last)
-            validationPredictions.getValue(names[1]).add(average)
-            validationPredictions.getValue(names[2]).add(last + drift)
-            validationPredictions.getValue(names[3]).add(smoothed)
-            actuals.add(values[origin])
-
-            prefixSum += values[origin]
-            smoothed = 0.3 * values[origin] + 0.7 * smoothed
-        }
-
-        val errors = names.associateWith { name ->
-            validationPredictions.getValue(name).indices.map { index ->
-                kotlin.math.abs(validationPredictions.getValue(name)[index] - actuals[index])
+            val modelPredictions = linkedMapOf(
+                names[0] to last,
+                names[1] to prefixSum / origin,
+                names[2] to (last + (last - values[0]) / (origin - 1)),
+                names[3] to smoothed
+            )
+            val weightsBeforeObservation = calculateWeights(names, historicalErrors, magnitude)
+            val ensemblePrediction = names.sumOf { name ->
+                modelPredictions.getValue(name) * weightsBeforeObservation.getValue(name)
             }
-        }
-        val meanError = errors.values.flatten().average().takeIf { it.isFinite() } ?: 0.0
-        val stabilizer = (meanError * 0.05).coerceAtLeast(1e-9)
-        val rawWeights = names.associateWith { name ->
-            1.0 / ((errors.getValue(name).average().takeIf { it.isFinite() } ?: meanError) + stabilizer)
-        }
-        val weightSum = rawWeights.values.sum().coerceAtLeast(1e-12)
-        val weights = rawWeights.mapValues { it.value / weightSum }
+            val actual = values[origin]
+            ensembleResiduals += kotlin.math.abs(ensemblePrediction - actual)
+            names.forEach { name ->
+                historicalErrors.getValue(name) += kotlin.math.abs(modelPredictions.getValue(name) - actual)
+            }
 
+            prefixSum += actual
+            smoothed = 0.3 * actual + 0.7 * smoothed
+        }
+
+        val weights = calculateWeights(names, historicalErrors, magnitude)
         val last = values.last()
         val average = prefixSum / values.size
         val drift = (last - values.first()) / (values.size - 1)
@@ -99,16 +104,31 @@ class UniversalForecaster {
             names.sumOf { name -> candidates.getValue(name)[step - 1] * weights.getValue(name) }
         }
 
-        val ensembleResiduals = actuals.indices.map { index ->
-            names.sumOf { name ->
-                validationPredictions.getValue(name)[index] * weights.getValue(name)
-            }.let { prediction -> kotlin.math.abs(prediction - actuals[index]) }
-        }
         val mae = ensembleResiduals.average().takeIf { it.isFinite() } ?: 0.0
         val points = combined.mapIndexed { index, value ->
             val radius = 1.96 * mae * sqrt((index + 1).toDouble())
             NumericForecastPoint(index + 1, value, value - radius, value + radius)
         }
         return NumericForecast(points, weights, mae, values.size)
+    }
+
+    private fun calculateWeights(
+        names: List<String>,
+        errors: Map<String, List<Double>>,
+        magnitude: Double
+    ): Map<String, Double> {
+        val uniform = 1.0 / names.size
+        val meanErrors = names.associateWith { name ->
+            errors.getValue(name).average().takeIf { it.isFinite() } ?: 0.0
+        }
+        val stabilizer = (magnitude * 0.01).coerceAtLeast(1e-9)
+        val raw = names.associateWith { name -> 1.0 / (meanErrors.getValue(name) + stabilizer) }
+        val total = raw.values.sum().takeIf { it.isFinite() && it > 0.0 } ?: return names.associateWith { uniform }
+        // A small uniform prior prevents one short or lucky validation sample from dominating.
+        return raw.mapValues { (_, value) -> 0.8 * (value / total) + 0.2 * uniform }
+    }
+
+    companion object {
+        private const val MAX_ABSOLUTE_VALUE = 1e100
     }
 }
