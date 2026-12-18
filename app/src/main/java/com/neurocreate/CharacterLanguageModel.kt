@@ -122,12 +122,12 @@ class CharacterLanguageModel private constructor(
                 // Keep only complete UTF-8 sequences at the end; malformed bytes inside a
                 // generated stream become spaces instead of suppressing the whole response.
                 val completeDecoded = decoded.trimEnd('\uFFFD').replace('\uFFFD', ' ')
-                if (completeDecoded.length > result.length) {
-                    val added = completeDecoded.substring(result.length)
+                if (completeDecoded.length > result.length && result.length < limit) {
+                    val added = completeDecoded.substring(result.length).take(limit - result.length)
                     result.append(added)
                     added.forEach { onToken?.invoke(it) }
                 }
-                if (result.length >= limit) return result.toString().take(limit).trim()
+                if (result.length >= limit) return result.toString().trim()
             }
             state = nextState
             lastToken = next
