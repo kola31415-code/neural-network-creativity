@@ -48,7 +48,9 @@ class UniversalForecaster {
 
     private fun numericValue(line: String): Double? {
         val rawValue = if ('|' in line) line.substringAfterLast('|').trim() else line
-        return rawValue.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+        val parsed = rawValue.replace(',', '.').toDoubleOrNull() ?: return null
+        require(parsed.isFinite()) { "Числовой ряд не должен содержать NaN или бесконечность." }
+        return parsed
     }
 
     private fun forecastNumbers(values: List<Double>, horizon: Int): NumericForecast {
