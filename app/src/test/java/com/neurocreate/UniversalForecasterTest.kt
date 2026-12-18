@@ -70,6 +70,11 @@ class UniversalForecasterTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun rejectsExcessiveTotalInputText() {
+        UniversalForecaster().predict(listOf("1".repeat(500_001), "2".repeat(500_001), "3"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun rejectsTooShortSeries() {
         UniversalForecaster().predict(listOf("1", "2"))
     }
