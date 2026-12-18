@@ -9,13 +9,19 @@ data class EventForecast(val predictions: List<EventPrediction>, val contextLeng
 
 /** Offline sequence forecaster with context backoff and robust time-to-event estimates. */
 class EventPredictor(private val maxContext: Int = 4) {
-    private companion object { const val MIN_CONTEXT_SUPPORT = 2 }
+    private companion object {
+        const val MIN_CONTEXT_SUPPORT = 2
+        const val MAX_INPUT_CHARACTERS = 1_000_000L
+    }
     private data class Observation(val label: String, val timestampMillis: Long?)
     init { require(maxContext in 1..8) }
 
     fun predict(history: List<String>, limit: Int = 3): EventForecast {
         require(limit in 1..10)
         require(history.size <= 10_000) { "Слишком много событий (максимум 10 000)." }
+        require(history.sumOf { it.length.toLong() } <= MAX_INPUT_CHARACTERS) {
+            "Слишком большой объём текста для истории событий."
+        }
         val observations = history.mapNotNull { parseObservation(it) }
         require(observations.size >= 3) { "Нужно минимум три непустых события." }
         val timestampCount = observations.count { it.timestampMillis != null }
