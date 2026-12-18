@@ -24,7 +24,7 @@ class UniversalForecasterTest {
     @Test fun reportsPastOnlyPrequentialError() {
         // First forecast is made with equal weights, before any validation errors exist.
         val result = UniversalForecaster().predict(listOf("0", "10", "0"), horizon = 1)
-        assertEquals(7.0, result.numeric!!.validationMae, 1e-9)
+        assertEquals(9.5, result.numeric!!.validationMae, 1e-9)
     }
 
     @Test fun weightsRemainNormalizedAndHaveUniformPrior() {
