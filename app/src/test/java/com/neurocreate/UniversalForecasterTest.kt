@@ -1,0 +1,53 @@
+package com.neurocreate
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UniversalForecasterTest {
+    @Test fun automaticallySelectsNumericForecasting() {
+        val result = UniversalForecaster().predict(listOf("10", "12", "14", "16", "18"))
+        val numeric = result.numeric!!
+        assertEquals(5, numeric.observations)
+        assertEquals(5, numeric.points.size)
+        assertTrue(numeric.points.first().value > 18.0)
+        assertEquals(1.0, numeric.modelWeights.values.sum(), 1e-9)
+    }
+
+    @Test fun acceptsTimestampedNumericSeries() {
+        val result = UniversalForecaster().predict(listOf(
+            "2026-01-01T10:00:00Z | 10",
+            "2026-01-01T10:01:00Z | 11",
+            "2026-01-01T10:02:00Z | 12"
+        ))
+        assertNotNull(result.numeric)
+        assertEquals(3, result.numeric!!.observations)
+    }
+
+    @Test fun automaticallySelectsEventForecasting() {
+        val result = UniversalForecaster().predict(listOf("A", "B", "A", "B", "A"))
+        assertNotNull(result.events)
+        assertEquals("B", result.events!!.predictions.first().event)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsMixedNumericAndEventRows() {
+        UniversalForecaster().predict(listOf("10", "11", "meeting"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTooShortSeries() {
+        UniversalForecaster().predict(listOf("1", "2"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidHorizon() {
+        UniversalForecaster().predict(listOf("1", "2", "3"), 21)
+    }
+
+    @Test fun constantSeriesProducesFiniteForecast() {
+        val result = UniversalForecaster().predict(listOf("4", "4", "4", "4"))
+        assertTrue(result.numeric!!.points.all { it.value.isFinite() && it.lowerBound.isFinite() && it.upperBound.isFinite() })
+    }
+}
