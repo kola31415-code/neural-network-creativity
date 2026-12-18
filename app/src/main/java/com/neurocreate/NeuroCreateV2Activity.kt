@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executor
@@ -205,6 +207,7 @@ private fun ChatFirstApp(directory: String) {
                         val data = pairs.map { it.prompt to it.answer }
                         val name = modelName.trim()
                         scope.launch {
+                            val trainingContext = currentCoroutineContext()
                             try {
                                 val trained = withContext(Dispatchers.Default) {
                                     val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
@@ -216,7 +219,7 @@ private fun ChatFirstApp(directory: String) {
                                             onProgress = { e, l, errorRate ->
                                                 scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                             },
-                                            shouldStop = { stopSignal.get() },
+                                            shouldStop = { stopSignal.get() || !trainingContext.isActive },
                                             cooldownMillis = if (economyMode) 8L else 0L,
                                             thermalCooldownMillis = {
                                                 when (thermalStatusCode.get()) {
