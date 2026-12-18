@@ -28,6 +28,9 @@ data class UniversalForecast(
 class UniversalForecaster {
     fun predict(lines: List<String>, horizon: Int = 5): UniversalForecast {
         require(horizon in 1..20) { "Горизонт прогноза должен быть от 1 до 20 шагов." }
+        require(lines.sumOf { it.length.toLong() } <= MAX_INPUT_CHARACTERS) {
+            "Слишком большой объём текста для одного прогноза."
+        }
         val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
         require(clean.size in 3..10_000) { "Нужно от 3 до 10 000 наблюдений." }
 
@@ -134,5 +137,6 @@ class UniversalForecaster {
 
     companion object {
         private const val MAX_ABSOLUTE_VALUE = 1e100
+        private const val MAX_INPUT_CHARACTERS = 1_000_000L
     }
 }
