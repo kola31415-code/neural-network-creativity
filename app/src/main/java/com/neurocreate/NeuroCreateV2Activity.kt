@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -240,8 +241,12 @@ private fun ChatFirstApp(directory: String) {
                                 active = saved; models = withContext(Dispatchers.IO) { store.list() }; chart = trained.history
                                 status = if (stopSignal.get()) "Обучение остановлено. Текущая модель сохранена на устройстве." else "Обучение завершено. Модель сохранена на устройстве."
                                 messages = listOf(ChatLine(false, "Я — ${saved.name}. Можешь начать диалог.")); tab = 1
-                            } catch (e: Exception) { error = e.message ?: "Не удалось обучить модель"; status = "Ошибка обучения" }
-                            finally { training = false }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось обучить модель"
+                                status = "Ошибка обучения"
+                            } finally { training = false }
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text(if (training) "Обучение…" else "Обучить и сохранить нейросеть") }
                     Text(status)
