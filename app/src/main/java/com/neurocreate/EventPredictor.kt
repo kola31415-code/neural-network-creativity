@@ -18,6 +18,10 @@ class EventPredictor(private val maxContext: Int = 4) {
         require(history.size <= 10_000) { "Слишком много событий (максимум 10 000)." }
         val observations = history.mapNotNull { parseObservation(it) }
         require(observations.size >= 3) { "Нужно минимум три непустых события." }
+        val timestampCount = observations.count { it.timestampMillis != null }
+        require(timestampCount == 0 || timestampCount == observations.size) {
+            "Нельзя смешивать события с временными метками и без них. Добавь дату ко всем строкам или убери даты."
+        }
         val knownTimes = observations.mapNotNull { it.timestampMillis }
         require(knownTimes.zipWithNext().all { (a, b) -> b >= a }) { "Временные метки должны идти в хронологическом порядке." }
         val normalized = observations.map { it.label.lowercase() }
