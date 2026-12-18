@@ -9,7 +9,7 @@ package com.neurocreate
  */
 object TextCorpusImporter {
     private const val MAX_CHUNK_CHARS = 300
-    private const val MAX_CONTEXT_CHARS = 1_500
+    private const val MAX_CONTEXT_CHARS = 1_000
     private const val MAX_EXAMPLES = 20
 
     fun toTrainingPairs(text: String): List<Pair<String, String>> {
