@@ -46,7 +46,6 @@ private fun ChatFirstApp(directory: String) {
     val scope = rememberCoroutineScope()
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
     var tab by remember { mutableIntStateOf(0) }
-    var trainingMode by remember { mutableIntStateOf(0) }
     var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
@@ -111,7 +110,7 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные", "События").forEachIndexed { i, label ->
+                    listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
@@ -124,16 +123,8 @@ private fun ChatFirstApp(directory: String) {
             containerColor = Color(0xFF000000)
         ) { padding ->
             when (tab) {
-                0 -> when (trainingMode) {
-                    1 -> Column(Modifier.padding(padding)) {
-                        CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
-                    }
-                    else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = trainingMode == 0, onClick = { trainingMode = 0 }, label = { Text("RNN") })
-                        FilterChip(selected = trainingMode == 1, onClick = { trainingMode = 1 }, label = { Text("CNN") })
-                    }
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -473,7 +464,6 @@ private fun ChatFirstApp(directory: String) {
                     pairs.takeLast(100).forEachIndexed { i, p ->
                         Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
                     }
-                }
                 else -> EventPredictionScreen()
             }
         }
