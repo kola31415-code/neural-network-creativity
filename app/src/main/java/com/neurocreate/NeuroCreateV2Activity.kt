@@ -327,7 +327,7 @@ private fun ChatFirstApp(directory: String) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (benchmarking) "Тестирование…" else "Проверить скорость модели") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        OutlinedTextField(chatInput, { chatInput = it.take(2000) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
+                        OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
                         IconButton(
                             enabled = active != null && chatInput.isNotBlank() && !generating,
                             onClick = {
