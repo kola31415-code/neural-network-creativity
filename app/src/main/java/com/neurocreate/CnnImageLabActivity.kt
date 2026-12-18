@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -382,6 +383,8 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                     activeLabels = classes
                                     refreshFiles()
                                     status = if (stopSignal.get()) "Обучение остановлено. Частичная модель сохранена: ${file.name}" else "Обучение завершено. Модель сохранена: ${file.name}"
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     error = e.message ?: "Ошибка обучения CNN."
                                     status = "Обучение не завершено."
