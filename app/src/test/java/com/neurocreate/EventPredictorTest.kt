@@ -19,6 +19,16 @@ class EventPredictorTest {
         assertEquals("D", result.predictions.first().event)
         assertEquals(1, result.contextLength)
     }
+
+    @Test fun backsOffWhenLongContextHasOnlyOneMatch() {
+        val result = EventPredictor(maxContext = 3).predict(
+            listOf("P", "Q", "R", "X", "Q", "R", "Y", "Q", "R", "P", "Q", "R")
+        )
+        assertEquals(2, result.contextLength)
+        assertEquals(3, result.matchedTransitions)
+        assertEquals("P", result.predictions.first().event)
+    }
+
     @Test fun returnsNoGuessWhenNoTransitionMatches() {
         assertTrue(EventPredictor(maxContext = 2).predict(listOf("A", "B", "C", "X", "Y")).predictions.isEmpty())
     }
