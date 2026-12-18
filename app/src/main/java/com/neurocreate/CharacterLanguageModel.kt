@@ -22,7 +22,7 @@ object CharacterTokens {
     private val indices = alphabet.withIndex().associate { it.value to it.index }
     fun id(char: Char): Int = indices[char] ?: indices[' ']!!
     fun encode(text: String): IntArray = text.lowercase().map(::id).toIntArray()
-    fun questionPrompt(question: String): String = "вопрос: ${question.take(1_900).lowercase()}\nответ:"
+    fun questionPrompt(question: String): String = "вопрос: ${question.lowercase()}\nответ:"
 }
 
 data class LanguageTrainingPoint(val epoch: Int, val loss: Double, val errorPercent: Double)
@@ -79,6 +79,7 @@ class CharacterLanguageModel private constructor(
         onToken: ((Char) -> Unit)? = null
     ): String {
         require(prompt.isNotBlank())
+        require(prompt.length <= 1_900) { "Запрос не должен превышать 1 900 символов." }
         require(temperature.isFinite() && temperature in 0.1..2.0)
         require(topK in 1..vocab)
         require(repetitionPenalty.isFinite() && repetitionPenalty in 1.0..2.0)
@@ -179,7 +180,9 @@ class CharacterLanguageModel private constructor(
             require(question.isNotBlank() && answer.isNotBlank()) {
                 "Проверочные запросы и ответы не должны быть пустыми."
             }
-            question.trim() to answer.trim().take(500)
+            require(question.length <= 1_900) { "Проверочный запрос не должен превышать 1 900 символов." }
+            require(answer.length <= 500) { "Проверочный ответ не должен превышать 500 символов." }
+            question.trim() to answer.trim()
         }
         val conflictingPrompts = normalized.groupBy { it.first.lowercase() }
             .filterValues { rows -> rows.map { it.second.lowercase() }.distinct().size > 1 }
@@ -296,6 +299,7 @@ class CharacterLanguageModel private constructor(
             val normalizedData = data.map { (question, answer) ->
                 require(question.isNotBlank()) { "Каждый пример должен содержать непустой запрос." }
                 require(answer.isNotBlank()) { "Каждый пример должен содержать непустой ответ." }
+                require(question.length <= 1_900) { "Запрос не должен превышать 1 900 символов." }
                 question.trim() to answer.trim()
             }
             // A prompt with several target answers is ambiguous for this single-turn model.
