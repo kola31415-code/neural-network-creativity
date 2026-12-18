@@ -108,11 +108,11 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные").forEachIndexed { i, label ->
+                    listOf("Обучение", "Чат", "Модели", "Данные", "События").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
-                            icon = { Text(listOf("⚙", "◉", "▣", "⌁")[i]) },
+                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "↗")[i]) },
                             label = { Text(label) }
                         )
                     }
@@ -125,15 +125,11 @@ private fun ChatFirstApp(directory: String) {
                     1 -> Column(Modifier.padding(padding)) {
                         CnnImageLab(java.io.File(context.filesDir, "neuro_models/cnn")) { trainingMode = 0 }
                     }
-                    2 -> Column(Modifier.padding(padding)) {
-                        NeuroCreateApp({ uri -> readNumericCsv(context, uri) }, startOnTraining = true, embedded = true, onBackToHub = { trainingMode = 0 })
-                    }
                     else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = trainingMode == 0, onClick = { trainingMode = 0 }, label = { Text("RNN") })
                         FilterChip(selected = trainingMode == 1, onClick = { trainingMode = 1 }, label = { Text("CNN") })
-                        FilterChip(selected = trainingMode == 2, onClick = { trainingMode = 2 }, label = { Text("MLP") })
                     }
                     Text("Создай обучающую выборку: каждому запросу сопоставь ожидаемый ответ. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
                     Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
@@ -394,7 +390,7 @@ private fun ChatFirstApp(directory: String) {
                     }
                     Button(onClick = { scope.launch { models = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) } } }, modifier = Modifier.fillMaxWidth()) { Text("Обновить список") }
                 }
-                else -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                3 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
                     Text("Количество обучающих пар: ${pairs.size}")
                     Text("Количество символов в запросах: ${pairs.sumOf { it.prompt.length }}")
@@ -469,6 +465,55 @@ private fun ChatFirstApp(directory: String) {
                     pairs.takeLast(100).forEachIndexed { i, p ->
                         Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
                     }
+                }
+                else -> EventPredictionScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventPredictionScreen() {
+    var historyText by remember { mutableStateOf("") }
+    var predictions by remember { mutableStateOf(emptyList<EventPrediction>()) }
+    var message by remember { mutableStateOf("Добавь последовательность событий — приложение найдёт повторяющиеся переходы и оценит наиболее вероятное продолжение.") }
+    Column(
+        Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Предсказание следующего события", style = MaterialTheme.typography.headlineSmall)
+        Text("Вводи события в хронологическом порядке — по одному на строку.")
+        OutlinedTextField(
+            value = historyText,
+            onValueChange = { historyText = it.take(12000); predictions = emptyList() },
+            label = { Text("История событий") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 5
+        )
+        Button(
+            onClick = {
+                try {
+                    val events = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                    predictions = EventPredictor().predict(events)
+                    message = if (predictions.isEmpty()) {
+                        "Недостаточно повторяющихся переходов. Добавь больше событий, чтобы появились наблюдаемые закономерности."
+                    } else {
+                        "Оценка построена по ${events.size} событиям. Это статистическая закономерность в истории, а не гарантия."
+                    }
+                } catch (e: IllegalArgumentException) {
+                    predictions = emptyList()
+                    message = e.message ?: "Проверь последовательность событий."
+                }
+            },
+            enabled = historyText.lineSequence().count { it.isNotBlank() } >= 3,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Предсказать следующее событие") }
+        Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
+        predictions.forEachIndexed { index, item ->
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${index + 1}. ${item.event}", style = MaterialTheme.typography.titleMedium)
+                    Text("Наблюдаемая частота: ${"%.1f".format(item.probability * 100)}% · Совпадений: ${item.observations}")
                 }
             }
         }
