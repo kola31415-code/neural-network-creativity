@@ -73,4 +73,15 @@ class EventPredictorTest {
         EventPredictor().predict(listOf("A".repeat(500_001), "B".repeat(500_001), "C"))
     }
     @Test(expected = IllegalArgumentException::class) fun rejectsTooFewEvents() { EventPredictor().predict(listOf("A", "B")) }
+
+    @Test fun medianPreservesOddMillisecondIntervals() {
+        val result = EventPredictor().predict(listOf(
+            "2026-01-01T00:00:00.000Z | A",
+            "2026-01-01T00:00:00.001Z | B",
+            "2026-01-01T00:00:00.002Z | A",
+            "2026-01-01T00:00:00.003Z | B",
+            "2026-01-01T00:00:00.004Z | A"
+        ))
+        org.junit.Assert.assertEquals(1L, result.predictions.first().medianDelayMillis!!.toLong())
+    }
 }

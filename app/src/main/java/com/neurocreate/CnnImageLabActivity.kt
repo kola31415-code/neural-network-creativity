@@ -101,125 +101,13 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         refreshFiles()
     }
 
-    suspend fun readImageViews(uri: Uri): List<DoubleArray> = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: kotlin.error("Не удалось открыть фотографию.")
-        require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096 &&
-            bounds.outWidth.toLong() * bounds.outHeight <= 16_777_216L) {
-            "Поддерживаются изображения размером до 4096×4096 пикселей."
-        }
-        val orientation = runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
-        fun toTensor(source: Bitmap): DoubleArray {
-            val matrix = Matrix().apply {
-                when (orientation) {
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
-                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
-                    ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
-                    ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
-                }
-            }
-            val oriented = if (orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270 &&
-                orientation != ExifInterface.ORIENTATION_NORMAL) {
-                Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            } else source
-            if (oriented !== source) source.recycle()
-
-            val fitted = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
-            try {
-                val canvas = Canvas(fitted)
-                canvas.drawColor(android.graphics.Color.BLACK)
-                val scale = minOf(32f / oriented.width, 32f / oriented.height)
-                val width = oriented.width * scale
-                val height = oriented.height * scale
-                val destination = RectF((32f - width) / 2f, (32f - height) / 2f,
-                    (32f + width) / 2f, (32f + height) / 2f)
-                canvas.drawBitmap(oriented, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
-            } finally {
-                oriented.recycle()
-            }
-            return try {
-                DoubleArray(32 * 32) { index ->
-                    val pixel = fitted.getPixel(index % 32, index / 32)
-                    val red = (pixel shr 16 and 0xff) / 255.0
-                    val green = (pixel shr 8 and 0xff) / 255.0
-                    val blue = (pixel and 0xff) / 255.0
-                    (0.299 * red + 0.587 * green + 0.114 * blue).coerceIn(0.0, 1.0)
-                }
-            } finally {
-                fitted.recycle()
-            }
-        }
-
-        val views = mutableListOf<DoubleArray>()
-        var decoder: BitmapRegionDecoder? = null
-        try {
-            decoder = resolver.openInputStream(uri)?.use { BitmapRegionDecoder.newInstance(it, false) }
-            if (decoder != null) {
-                val regions = if (max(bounds.outWidth, bounds.outHeight) > 512) {
-                    val midX = bounds.outWidth / 2
-                    val midY = bounds.outHeight / 2
-                    listOf(
-                        Rect(0, 0, midX, midY),
-                        Rect(midX, 0, bounds.outWidth, midY),
-                        Rect(0, midY, midX, bounds.outHeight),
-                        Rect(midX, midY, bounds.outWidth, bounds.outHeight)
-                    )
-                } else emptyList()
-                // Global overview plus four independently decoded quadrants.
-                val allRegions = listOf(Rect(0, 0, bounds.outWidth, bounds.outHeight)) + regions
-                for (region in allRegions) {
-                    var sampleSize = 1
-                    while (max(region.width(), region.height()) / sampleSize > 256) sampleSize *= 2
-                    val options = BitmapFactory.Options().apply {
-                        inSampleSize = sampleSize
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }
-                    val bitmap = decoder.decodeRegion(region, options)
-                        ?: kotlin.error("Не удалось прочитать фрагмент изображения.")
-                    views += toTensor(bitmap)
-                }
-            }
-        } catch (_: Exception) {
-            views.clear()
-        } finally {
-            decoder?.recycle()
-        }
-
-        // Some image providers/formats do not support region decoding. Keep those
-        // images usable through a bounded-memory overview fallback.
-        if (views.isEmpty()) {
-            var sampleSize = 1
-            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) sampleSize *= 2
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-                ?: kotlin.error("Формат изображения не поддерживается этим устройством.")
-            views += toTensor(bitmap)
-        }
-        views
-    }
-
     val addPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
                 try {
                     require(label.isNotBlank()) { "Сначала укажи название класса." }
                     require(samples.size < 200) { "Пока действует лимит 200 фотографий на набор." }
-                    val views = readImageViews(uri)
+                    val views = readImageViews(context, uri)
                     samples = samples + LabeledImage(label.trim().take(40), views)
                     status = "Фотография добавлена: ${views.size} представления (общий вид и фрагменты) в класс «${label.trim()}»."
                     error = null
@@ -235,7 +123,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
             scope.launch {
                 try {
                     val model = activeModel ?: kotlin.error("Сначала загрузи или обучи модель.")
-                    val views = readImageViews(uri)
+                    val views = readImageViews(context, uri)
                     val predicted = withContext(Dispatchers.Default) {
                         model.predictViews(views.map { CnnImage(it) })
                     }
@@ -467,3 +355,116 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         }
     }
 }
+
+    internal suspend fun readImageViews(context: android.content.Context, uri: Uri): List<DoubleArray> = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: kotlin.error("Не удалось открыть фотографию.")
+        require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 16_777_216L) {
+            "Поддерживаются изображения размером до 4096×4096 пикселей."
+        }
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        fun toTensor(source: Bitmap): DoubleArray {
+            val matrix = Matrix().apply {
+                when (orientation) {
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                    ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                    ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
+                }
+            }
+            val oriented = if (orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270 &&
+                orientation != ExifInterface.ORIENTATION_NORMAL) {
+                Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            } else source
+            if (oriented !== source) source.recycle()
+
+            val fitted = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(fitted)
+                canvas.drawColor(android.graphics.Color.BLACK)
+                val scale = minOf(32f / oriented.width, 32f / oriented.height)
+                val width = oriented.width * scale
+                val height = oriented.height * scale
+                val destination = RectF((32f - width) / 2f, (32f - height) / 2f,
+                    (32f + width) / 2f, (32f + height) / 2f)
+                canvas.drawBitmap(oriented, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+            } finally {
+                oriented.recycle()
+            }
+            return try {
+                DoubleArray(32 * 32) { index ->
+                    val pixel = fitted.getPixel(index % 32, index / 32)
+                    val red = (pixel shr 16 and 0xff) / 255.0
+                    val green = (pixel shr 8 and 0xff) / 255.0
+                    val blue = (pixel and 0xff) / 255.0
+                    (0.299 * red + 0.587 * green + 0.114 * blue).coerceIn(0.0, 1.0)
+                }
+            } finally {
+                fitted.recycle()
+            }
+        }
+
+        val views = mutableListOf<DoubleArray>()
+        var decoder: BitmapRegionDecoder? = null
+        try {
+            decoder = resolver.openInputStream(uri)?.use { BitmapRegionDecoder.newInstance(it, false) }
+            if (decoder != null) {
+                val regions = if (max(bounds.outWidth, bounds.outHeight) > 512) {
+                    val midX = bounds.outWidth / 2
+                    val midY = bounds.outHeight / 2
+                    listOf(
+                        Rect(0, 0, midX, midY),
+                        Rect(midX, 0, bounds.outWidth, midY),
+                        Rect(0, midY, midX, bounds.outHeight),
+                        Rect(midX, midY, bounds.outWidth, bounds.outHeight)
+                    )
+                } else emptyList()
+                // Global overview plus four independently decoded quadrants.
+                val allRegions = listOf(Rect(0, 0, bounds.outWidth, bounds.outHeight)) + regions
+                for (region in allRegions) {
+                    var sampleSize = 1
+                    while (max(region.width(), region.height()) / sampleSize > 256) sampleSize *= 2
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val bitmap = decoder.decodeRegion(region, options)
+                        ?: kotlin.error("Не удалось прочитать фрагмент изображения.")
+                    views += toTensor(bitmap)
+                }
+            }
+        } catch (_: Exception) {
+            views.clear()
+        } finally {
+            decoder?.recycle()
+        }
+
+        // Some image providers/formats do not support region decoding. Keep those
+        // images usable through a bounded-memory overview fallback.
+        if (views.isEmpty()) {
+            var sampleSize = 1
+            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) sampleSize *= 2
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                ?: kotlin.error("Формат изображения не поддерживается этим устройством.")
+            views += toTensor(bitmap)
+        }
+        views
+    }
+

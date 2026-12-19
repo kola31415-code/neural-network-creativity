@@ -39,13 +39,21 @@ class NeuroCreateV2Activity : ComponentActivity() {
 private data class PairRow(val id: Long, val prompt: String, val answer: String)
 private data class ChatLine(val user: Boolean, val text: String)
 
+private fun isNumericSeries(text: String): Boolean {
+    val parts = text.trim().split(Regex("[;\\s]+|,(?=\\s)")).filter { it.isNotBlank() }
+    return parts.size >= 3 && parts.all { it.replace(',', '.').toDoubleOrNull()?.isFinite() == true }
+}
+
+private fun isForecastRequest(text: String): Boolean =
+    text.startsWith("/прогноз", ignoreCase = true) || isNumericSeries(text)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatFirstApp(directory: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(1) }
     var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
     var corpusText by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
@@ -93,6 +101,33 @@ private fun ChatFirstApp(directory: String) {
     var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
     var generating by remember { mutableStateOf(false) }
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !generating) {
+            generating = true
+            messages = messages + ChatLine(true, "Изображение")
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val dir = java.io.File(directory, "neuro_models/cnn")
+                        val file = dir.listFiles()?.filter { it.isFile && it.extension == "nccn" }
+                            ?.maxByOrNull { it.lastModified() } ?: error("Сначала обучи CNN в разделе данных.")
+                        val model = ConvolutionalClassifier.load(file)
+                        val labelsFile = java.io.File(file.absolutePath + ".labels")
+                        val labels = if (labelsFile.isFile && labelsFile.length() <= 8192) labelsFile.readLines().map { it.trim() }.filter { it.isNotBlank() } else emptyList()
+                        val views = readImageViews(context, uri)
+                        val index = model.predictViews(views.map { CnnImage(it) })
+                        labels.getOrNull(index) ?: "Класс ${index + 1}"
+                    }
+                    messages = messages + ChatLine(false, "Результат CNN: $result")
+                } catch (e: Exception) {
+                    messages = messages + ChatLine(false, e.message ?: "Не удалось распознать изображение.")
+                } finally { generating = false }
+            }
+        }
+    }
+    var imageLab by remember { mutableStateOf(false) }
     var benchmarking by remember { mutableStateOf(false) }
     var benchmarkReport by remember { mutableStateOf<String?>(null) }
     var validationPairs by remember { mutableStateOf(listOf<PairRow>()) }
@@ -110,7 +145,7 @@ private fun ChatFirstApp(directory: String) {
         Scaffold(
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
-                NavigationBar {
+                if (!imageLab) NavigationBar {
                     listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
@@ -123,17 +158,16 @@ private fun ChatFirstApp(directory: String) {
             },
             containerColor = Color(0xFF000000)
         ) { padding ->
-            when (tab) {
+            if (imageLab) {
+                CnnImageLab(java.io.File(directory, "neuro_models/cnn"), onBackToRnn = { imageLab = false })
+            } else when (tab) {
                 0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
-                    Text("Добавляй пары «вопрос — ответ» или вставляй обычный текст для обучения продолжению. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
-                    Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                    Text("Обучение", style = MaterialTheme.typography.headlineSmall)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("Ожидаемый ответ (до 500 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Divider()
                     Text("Обучение на обычном тексте", style = MaterialTheme.typography.titleMedium)
-                    Text("Вставь статью, заметку или несколько абзацев. Приложение разобьёт текст на фрагменты и создаст примеры продолжения — вручную составлять вопросы и ответы не нужно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(value = corpusText, onValueChange = { corpusText = it.take(6_000) }, label = { Text("Текст для обучения (до 6 000 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 5, maxLines = 10)
                     Text("Символов: ${corpusText.length}/6000 · Текст будет добавлен к общей обучающей выборке.")
                     OutlinedButton(enabled = !training && corpusText.isNotBlank(), onClick = {
@@ -311,11 +345,6 @@ private fun ChatFirstApp(directory: String) {
                             }
                         }
                     }
-                    Text(
-                        "Текущая RNN обучается на отдельных парах «вопрос — ответ». История отображается в чате, но пока не используется моделью как контекст.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray
-                    )
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(messages) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.user) Arrangement.End else Arrangement.Start) {
@@ -351,20 +380,44 @@ private fun ChatFirstApp(directory: String) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (benchmarking) "Тестирование…" else "Проверить скорость модели") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = active != null && !generating)
+                        IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !generating && !benchmarking) { Text("▧") }
+                        OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Сообщение") }, enabled = !generating)
                         IconButton(
-                            enabled = active != null && chatInput.isNotBlank() && !generating,
+                            enabled = chatInput.isNotBlank() && !generating && (active != null || isForecastRequest(chatInput)),
                             onClick = {
                                 val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
-                                val model = requireNotNull(active?.model) { "Сначала открой модель." }
+                                val model = active?.model
                                 scope.launch {
                                     try {
                                         // The current RNN is trained on single question-answer pairs, not serialized multi-turn transcripts.
                                         // Feed the exact current user message so inference matches the training prompt distribution.
-                                        val response = withContext(Dispatchers.Default) { model.generate(text, 160, temperature = generationTemperature.toDouble(), topK = generationTopK.coerceIn(1, model.tokenCount), repetitionPenalty = generationRepetitionPenalty.toDouble()) }
+                                        val response = withContext(Dispatchers.Default) {
+                                            if (isForecastRequest(text)) {
+                                                val rows = (if (text.startsWith("/прогноз", ignoreCase = true)) text.drop(8).trim() else text).lines().filter { it.isNotBlank() }
+                                                val result = UniversalForecaster().predict(rows)
+                                                result.numeric?.let { numeric ->
+                                                    val history = rows.flatMap { it.split(Regex("[;\\s]+|,(?=\\s)")).filter { part -> part.isNotBlank() } }.mapNotNull { it.replace(',', '.').toDoubleOrNull() }
+                                                    val values = history + numeric.points.map { it.value }
+                                                    val low = values.minOrNull() ?: 0.0
+                                                    val high = values.maxOrNull() ?: 0.0
+                                                    val bars = "▁▂▃▄▅▆▇█"
+                                                    val graph = values.joinToString("") { v ->
+                                                        val level = if (high == low) 3 else (((v - low) / (high - low)) * 7).toInt().coerceIn(0, 7)
+                                                        bars[level].toString()
+                                                    }
+                                                    "График (история → прогноз):\n$graph\n" +
+                                                        numeric.points.joinToString("\n") { "+${it.step}: ${"%.3f".format(it.value)}" }
+                                                }
+                                                    ?: result.events?.predictions?.joinToString("\n") { "${it.event}: ${"%.1f".format(it.probability * 100)}%" }?.ifBlank { "Недостаточно повторяющихся переходов для прогноза." }.orEmpty()
+                                            } else {
+                                                val selected = requireNotNull(model)
+                                                selected.generate(text, 160, temperature = generationTemperature.toDouble(), topK = generationTopK.coerceIn(1, selected.tokenCount), repetitionPenalty = generationRepetitionPenalty.toDouble())
+                                            }
+                                        }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
-                                    } catch (_: Exception) {
-                                        messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
+                                    } catch (e: Exception) {
+                                        val detail = if (isForecastRequest(text) && e is IllegalArgumentException) e.message else null
+                                        messages = messages + ChatLine(false, detail ?: "Не удалось сформировать ответ. Попробуй ещё раз.")
                                     } finally {
                                         generating = false
                                     }
@@ -485,6 +538,7 @@ private fun ChatFirstApp(directory: String) {
                         Text("Начальный Loss: ${"%.5f".format(chart.first().loss)} · Последний: ${"%.5f".format(chart.last().loss)}")
                         LossChartV2(chart)
                     }
+                    OutlinedButton(onClick = { imageLab = true }, modifier = Modifier.fillMaxWidth()) { Text("Обучение изображений") }
                     Text("Пары данных")
                     if (pairs.size > 100) Text("Показаны последние 100 из ${pairs.size} пар.")
                     pairs.takeLast(100).forEachIndexed { i, p ->
@@ -501,17 +555,17 @@ private fun ChatFirstApp(directory: String) {
 private fun EventPredictionScreen() {
     var historyText by remember { mutableStateOf("") }
     var forecast by remember { mutableStateOf<UniversalForecast?>(null) }
-    var message by remember { mutableStateOf("Вставь числовой ряд или последовательность событий. Тип данных определяется автоматически.") }
+    var message by remember { mutableStateOf("") }
     Column(
         Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Универсальный прогноз", style = MaterialTheme.typography.headlineSmall)
-        Text("Числа: одно значение на строку, например 12, 14, 16. События: одно событие на строку. Для событий можно добавить ISO-8601 дата-время | событие; числовой прогноз пока считает наблюдения равноотстоящими шагами.")
+        Text("Прогноз", style = MaterialTheme.typography.headlineSmall)
+        
         OutlinedTextField(
             value = historyText,
-            onValueChange = { historyText = it.take(12000); forecast = null },
-            label = { Text("Исходные данные") },
+            onValueChange = { historyText = it.take(12000); forecast = null; message = "" },
+            label = { Text("Число или событие на строку") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 5
         )
@@ -521,11 +575,11 @@ private fun EventPredictionScreen() {
                     val rows = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
                     forecast = UniversalForecaster().predict(rows)
                     message = if (forecast?.numeric != null) {
-                        "Распознаны числовые данные. Использована комбинация нескольких методов, веса выбраны по проверке на истории."
+                        ""
                     } else if (forecast?.events?.predictions.isNullOrEmpty()) {
                         "Распознаны события, но повторяющихся переходов пока недостаточно для прогноза."
                     } else {
-                        "Распознаны события. Найдено ${forecast?.events?.matchedTransitions ?: 0} похожих переходов. Это не гарантия."
+                        ""
                     }
                 } catch (e: IllegalArgumentException) {
                     forecast = null
@@ -536,22 +590,14 @@ private fun EventPredictionScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Построить прогноз") }
 
-        Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
+        if (message.isNotBlank()) Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
 
         forecast?.numeric?.let { numeric ->
-            Text("Числовой прогноз · ${numeric.observations} наблюдений", style = MaterialTheme.typography.titleMedium)
+            Text("Числовой прогноз", style = MaterialTheme.typography.titleMedium)
             numeric.points.forEach { point ->
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Шаг +${point.step}", style = MaterialTheme.typography.titleMedium)
-                        Text("Оценка: ${"%.3f".format(point.value)}")
-                        Text("Ориентировочный диапазон: ${"%.3f".format(point.lowerBound)} — ${"%.3f".format(point.upperBound)}")
-                    }
-                }
+                Text("+${point.step}: ${"%.3f".format(point.value)}  ·  ${"%.3f".format(point.lowerBound)} — ${"%.3f".format(point.upperBound)}")
             }
-            Text("Веса методов: " + numeric.modelWeights.entries.joinToString(" · ") { "${it.key}: ${"%.0f".format(it.value * 100)}%" })
-            Text("Ошибка проверки на истории (MAE): ${"%.4f".format(numeric.validationMae)}")
-            Text("Диапазон — приближённая оценка разброса по небольшой проверочной истории, не гарантия покрытия.")
+            Text("MAE: ${"%.4f".format(numeric.validationMae)}", style = MaterialTheme.typography.bodySmall)
         }
 
         forecast?.events?.let { events ->
@@ -567,7 +613,6 @@ private fun EventPredictionScreen() {
             }
             events.timingRegularityPercent?.let { Text("Регулярность временных интервалов: ${"%.0f".format(it)}%") }
         }
-        Text("Прогноз строится только по введённым данным. Он показывает статистические закономерности и неопределённость, а не достоверное знание будущего.")
     }
 }
 

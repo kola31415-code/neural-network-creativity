@@ -95,7 +95,7 @@ class EventPredictor(private val maxContext: Int = 4) {
         if (values.isEmpty()) return null
         val sorted = values.sorted()
         val middle = sorted.size / 2
-        return if (sorted.size % 2 == 1) sorted[middle] else sorted[middle - 1] / 2 + sorted[middle] / 2
+        return if (sorted.size % 2 == 1) sorted[middle] else sorted[middle - 1] + (sorted[middle] - sorted[middle - 1]) / 2
     }
 
     private fun regularity(delays: List<Long>): Double? {
