@@ -307,9 +307,17 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
                             accuracy = 0.0
                             validationAccuracy = 0.0
                             error = null
-                            status = "Обучение CNN на устройстве…"
-                            strategyLabel = "Подбор оптимизатора"
-                            strategyGeneration = 1
+                            status = if (plannedEpochs >= 100) {
+                                "Обучение CNN на устройстве…"
+                            } else {
+                                "План — $plannedEpochs эпох. Для полного автоподбора нужно минимум 100, поэтому используется Adam."
+                            }
+                            strategyLabel = if (plannedEpochs >= 100) {
+                                "Подбор оптимизатора"
+                            } else {
+                                "Adam · автоподбор требует 100 эпох"
+                            }
+                            strategyGeneration = if (plannedEpochs >= 100) 1 else 0
                             strategyCandidate = 1
                             scope.launch {
                                 val trainingContext = currentCoroutineContext()
