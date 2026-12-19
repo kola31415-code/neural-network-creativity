@@ -110,11 +110,11 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз").forEachIndexed { i, label ->
+                    listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз", "Изображения").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
-                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "↗")[i]) },
+                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "↗", "▧")[i]) },
                             label = { Text(label) }
                         )
                     }
@@ -464,6 +464,12 @@ private fun ChatFirstApp(directory: String) {
                         Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
                     }
                 }
+                4 -> EventPredictionScreen()
+                5 -> CnnImageLab(
+                    directory = java.io.File(directory, "neuro_models/cnn"),
+                    onBackToRnn = { tab = 0 },
+                    modifier = Modifier.padding(padding)
+                )
                 else -> EventPredictionScreen()
             }
         }
