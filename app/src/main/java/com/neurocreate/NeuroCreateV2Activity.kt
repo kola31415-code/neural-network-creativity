@@ -54,7 +54,8 @@ private fun ChatFirstApp(directory: String) {
     var targetError by remember { mutableStateOf("5") }
     var rateText by remember { mutableStateOf("0.01") }
     var errorPercent by remember { mutableDoubleStateOf(100.0) }
-    var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
+    var optimizer by remember { mutableStateOf(Optimizer.AUTO) }
+    var trainingMethod by remember { mutableStateOf("Автоподбор стратегий") }
     val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
     var useLiquidLayer by remember { mutableStateOf(true) }
@@ -199,6 +200,7 @@ private fun ChatFirstApp(directory: String) {
                         stopSignal.set(false)
                         training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
                         status = "Построение BPE-словаря и подготовка последовательностей…"
+                        trainingMethod = if (optimizer == Optimizer.AUTO && validationPairs.isEmpty()) "Автоподбор — оценка пока по обучающим данным" else "Подготовка проверки стратегий"
                         val data = pairs.map { it.prompt to it.answer }
                         val name = modelName.trim()
                         scope.launch {
@@ -225,6 +227,12 @@ private fun ChatFirstApp(directory: String) {
                                                     PowerManager.THERMAL_STATUS_SHUTDOWN -> 100L
                                                     else -> 0L
                                                 }
+                                            },
+                                            validationData = validationPairs.map { it.prompt to it.answer },
+                                            onStrategyChanged = { selection ->
+                                                scope.launch {
+                                                    trainingMethod = "Поколение ${selection.generation} · вариант ${selection.candidate}/${selection.candidateCount}: ${selection.strategy.description} · лучший: ${selection.bestStrategy.description}"
+                                                }
                                             }
                                         )
                                     } finally {
@@ -247,6 +255,7 @@ private fun ChatFirstApp(directory: String) {
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text("Метод: $trainingMethod", style = MaterialTheme.typography.bodySmall)
                         Text(if (targetError.toDoubleOrNull() == 0.0) "Режим 0%: проверка каждые 10 000 эпох, максимум 5 повторов после первой проверки." else "Обучение продолжается до достижения заданной ошибки или ручной остановки.")
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
