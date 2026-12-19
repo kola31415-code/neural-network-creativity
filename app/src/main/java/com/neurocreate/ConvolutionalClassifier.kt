@@ -198,9 +198,9 @@ class ConvolutionalClassifier(config: CnnConfig) {
         val validationInterval = ((epochs.toLong() + maxValidationRuns - 1L) / maxValidationRuns).toInt()
         var lastValidationAccuracy = 0.0
 
-        // The auto-search compares five methods in 20-epoch windows. Two elites
-        // survive each 100-epoch generation; the remaining candidates are mutated.
-        val selector = if (epochs >= 20) {
+        // A complete first generation needs five 20-epoch trials. Do not start
+        // evolutionary search when this run cannot finish all 100 epochs.
+        val selector = if (epochs >= 100) {
             EvolutionaryTrainingSelector(seed = config.seed)
         } else null
         var activeStrategy = selector?.currentStrategy
