@@ -39,6 +39,21 @@ class EvolutionaryTrainingSelectorTest {
     }
 
     @Test
+    fun globalBestSurvivesLaterGenerationsWithWorseScores() {
+        val selector = EvolutionaryTrainingSelector(seed = 123)
+        val firstGeneration = selector.populationSnapshot()
+        repeat(4) { selector.completeTrial(it.toDouble()) }
+        selector.completeTrial(10.0)
+        val champion = firstGeneration[4]
+
+        repeat(4) { selector.completeTrial(-20.0 - it) }
+        selector.completeTrial(-30.0)
+
+        assertEquals(champion, selector.bestStrategy)
+        assertEquals(champion, selector.populationSnapshot().first())
+    }
+
+    @Test
     fun offspringAreValidAndAutoIsNeverSelectedAsConcreteOptimizer() {
         val selector = EvolutionaryTrainingSelector(seed = 7)
         repeat(5) { selector.completeTrial(it.toDouble()) }
