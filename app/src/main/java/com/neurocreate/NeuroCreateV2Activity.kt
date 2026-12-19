@@ -385,9 +385,21 @@ private fun ChatFirstApp(directory: String) {
                                         // Feed the exact current user message so inference matches the training prompt distribution.
                                         val response = withContext(Dispatchers.Default) {
                                             if (text.startsWith("/прогноз", ignoreCase = true)) {
-                                                val rows = text.substringAfter('\n', "").lines().filter { it.isNotBlank() }
+                                                val rows = text.substringAfter("/прогноз", "").trim().lines().filter { it.isNotBlank() }
                                                 val result = UniversalForecaster().predict(rows)
-                                                result.numeric?.points?.joinToString("\n") { "+${it.step}: ${"%.3f".format(it.value)}" }
+                                                result.numeric?.let { numeric ->
+                                                    val history = rows.flatMap { it.split(Regex("[;\\s]+|,(?=\\s)")).filter { part -> part.isNotBlank() } }.mapNotNull { it.replace(',', '.').toDoubleOrNull() }
+                                                    val values = history + numeric.points.map { it.value }
+                                                    val low = values.minOrNull() ?: 0.0
+                                                    val high = values.maxOrNull() ?: 0.0
+                                                    val bars = "▁▂▃▄▅▆▇█"
+                                                    val graph = values.joinToString("") { v ->
+                                                        val level = if (high == low) 3 else (((v - low) / (high - low)) * 7).toInt().coerceIn(0, 7)
+                                                        bars[level].toString()
+                                                    }
+                                                    "График (история → прогноз):\n$graph\n" +
+                                                        numeric.points.joinToString("\n") { "+${it.step}: ${"%.3f".format(it.value)}" }
+                                                }
                                                     ?: result.events?.predictions?.joinToString("\n") { "${it.event}: ${"%.1f".format(it.probability * 100)}%" }?.ifBlank { "Недостаточно повторяющихся переходов для прогноза." }.orEmpty()
                                             } else {
                                                 val selected = requireNotNull(model)
