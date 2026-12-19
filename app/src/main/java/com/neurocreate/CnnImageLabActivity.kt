@@ -85,6 +85,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
     var loss by remember { mutableStateOf(0.0) }
     var accuracy by remember { mutableStateOf(0.0) }
     var validationAccuracy by remember { mutableStateOf(0.0) }
+    var strategyLabel by remember { mutableStateOf("Автоподбор") }
+    var strategyGeneration by remember { mutableIntStateOf(1) }
+    var strategyCandidate by remember { mutableIntStateOf(1) }
     var status by remember { mutableStateOf("Добавь фотографии и укажи для каждой название класса.") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -308,6 +311,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
                             validationAccuracy = 0.0
                             error = null
                             status = "Обучение CNN на устройстве…"
+                            strategyLabel = "Подбор оптимизатора"
+                            strategyGeneration = 1
+                            strategyCandidate = 1
                             scope.launch {
                                 val trainingContext = currentCoroutineContext()
                                 try {
@@ -334,6 +340,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
                                                     loss = point.loss
                                                     accuracy = point.accuracyPercent
                                                     validationAccuracy = point.validationAccuracyPercent
+                                                    strategyLabel = point.optimizerName
+                                                    strategyGeneration = point.generation
+                                                    strategyCandidate = point.candidate
                                                 }
                                             },
                                             cooldownMillis = {
@@ -347,6 +356,13 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
                                                         else -> 0L
                                                     }
                                                 } else 0L
+                                            },
+                                            onStrategyChanged = { selection ->
+                                                scope.launch {
+                                                    strategyLabel = "${selection.strategy.description} · лучший: ${selection.bestStrategy.description}"
+                                                    strategyGeneration = selection.generation
+                                                    strategyCandidate = selection.candidate
+                                                }
                                             }
                                         )
                                             require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи; модель не сохранена." }
@@ -396,6 +412,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Обучение: ${"%.1f".format(accuracy)}% · Проверка (последний замер): ${"%.1f".format(validationAccuracy)}%")
+                        Text("Метод: $strategyLabel · поколение $strategyGeneration · кандидат $strategyCandidate/5")
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     Text(status)
