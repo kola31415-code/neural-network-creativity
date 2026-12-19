@@ -116,7 +116,10 @@ class EvolutionaryTrainingSelector(
 
     private fun evolve() {
         val ranked = population.indices.sortedByDescending { scores[it] }
-        val elites = ranked.take(eliteCount).map { population[it] }
+        // Keep the best strategy ever measured, even when a later generation
+        // temporarily scores worse. Fill remaining elite slots from this generation.
+        val eliteCandidates = (listOf(best) + ranked.map { population[it] }).distinct()
+        val elites = eliteCandidates.take(eliteCount)
         val next = ArrayList<TrainingStrategy>(populationSize)
         next += elites
 
