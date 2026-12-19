@@ -119,6 +119,21 @@ class ConvolutionalClassifierTest {
     }
 
     @Test
+    fun evolutionaryValidationIncludesAllClassesUpToThe128ClassLimit() {
+        val classCount = 70
+        val validation = (0 until classCount).map { label ->
+            CnnImage(DoubleArray(12 * 12) { index ->
+                if ((index + label) % classCount < classCount / 2) 1.0 else 0.0
+            }, label)
+        }
+
+        val selected = selectCnnSearchValidation(validation, classCount)
+
+        assertEquals(classCount, selected.size)
+        assertEquals((0 until classCount).toSet(), selected.map { it.label }.toSet())
+    }
+
+    @Test
     fun multiViewPredictionMatchesAverageClassProbabilities() {
         val model = ConvolutionalClassifier(config())
         val first = CnnImage(DoubleArray(12 * 12) { if (it % 12 < 6) 1.0 else 0.0 })
