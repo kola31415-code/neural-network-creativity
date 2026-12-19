@@ -530,8 +530,8 @@ class CharacterLanguageModel private constructor(
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
                     if (shouldStop()) {
-                        require(history.isNotEmpty()) {
-                            "Обучение остановлено до первой завершённой эпохи. Случайные веса не сохранены."
+                        require(epoch > 0 || history.isNotEmpty()) {
+                            "Обучение остановлено до первой эпохи. Случайные веса не сохранены."
                         }
                         return buildModel()
                     }
@@ -658,7 +658,7 @@ class CharacterLanguageModel private constructor(
                         update(batch.map { row -> DoubleArray(row.size) { index -> row[index] / pendingExamples } })
                     }
                     if (count == 0) {
-                        require(history.isNotEmpty()) {
+                        require(epoch > 1 || history.isNotEmpty()) {
                             "Обучение остановлено до первого обновления весов. Модель не сохранена."
                         }
                         return buildModel()
