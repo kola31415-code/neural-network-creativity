@@ -384,7 +384,11 @@ class CharacterLanguageModel private constructor(
                 EvolutionaryTrainingSelector(seed = cleanData.hashCode())
             } else null
             var activeStrategy = autoSelector?.currentStrategy
-                ?: TrainingStrategy(optimizer, 1.0, 0.9, 0.0, 1.0)
+                ?: TrainingStrategy(
+                    optimizer, 1.0, 0.9,
+                    if (optimizer == Optimizer.ADAMW) 0.01 else 0.0,
+                    1.0
+                )
             var activeOptimizer = activeStrategy.optimizer
             var activeLearningRate = learningRate * activeStrategy.learningRateScale
             val history = mutableListOf<LanguageTrainingPoint>()
