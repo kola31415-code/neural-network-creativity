@@ -91,9 +91,35 @@ private fun ChatFirstApp(directory: String) {
     }
     var active by remember { mutableStateOf<StoredCharacterModel?>(null) }
     var chatInput by remember { mutableStateOf("") }
-    var imageLab by remember { mutableStateOf(false) }
     var messages by remember { mutableStateOf(listOf(ChatLine(false, "Выбери обученную сеть в разделе «Модели», чтобы начать диалог."))) }
     var generating by remember { mutableStateOf(false) }
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !generating) {
+            generating = true
+            messages = messages + ChatLine(true, "Изображение")
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val dir = java.io.File(directory, "neuro_models/cnn")
+                        val file = dir.listFiles()?.filter { it.isFile && it.extension == "nccn" }
+                            ?.maxByOrNull { it.lastModified() } ?: error("Сначала обучи CNN в разделе данных.")
+                        val model = ConvolutionalClassifier.load(file)
+                        val labelsFile = java.io.File(file.absolutePath + ".labels")
+                        val labels = if (labelsFile.isFile && labelsFile.length() <= 8192) labelsFile.readLines().map { it.trim() }.filter { it.isNotBlank() } else emptyList()
+                        val views = readImageViews(context, uri)
+                        val index = model.predictViews(views.map { CnnImage(it) })
+                        labels.getOrNull(index) ?: "Класс ${index + 1}"
+                    }
+                    messages = messages + ChatLine(false, "Результат CNN: $result")
+                } catch (e: Exception) {
+                    messages = messages + ChatLine(false, e.message ?: "Не удалось распознать изображение.")
+                } finally { generating = false }
+            }
+        }
+    }
+    var imageLab by remember { mutableStateOf(false) }
     var benchmarking by remember { mutableStateOf(false) }
     var benchmarkReport by remember { mutableStateOf<String?>(null) }
     var validationPairs by remember { mutableStateOf(listOf<PairRow>()) }
@@ -346,7 +372,7 @@ private fun ChatFirstApp(directory: String) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (benchmarking) "Тестирование…" else "Проверить скорость модели") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        IconButton(onClick = { imageLab = true }, enabled = !generating && !benchmarking) { Text("▧") }
+                        IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !generating && !benchmarking) { Text("▧") }
                         OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = !generating)
                         IconButton(
                             enabled = chatInput.isNotBlank() && !generating && (active != null || chatInput.startsWith("/прогноз", ignoreCase = true)),
@@ -491,6 +517,7 @@ private fun ChatFirstApp(directory: String) {
                         Text("Начальный Loss: ${"%.5f".format(chart.first().loss)} · Последний: ${"%.5f".format(chart.last().loss)}")
                         LossChartV2(chart)
                     }
+                    OutlinedButton(onClick = { imageLab = true }, modifier = Modifier.fillMaxWidth()) { Text("Обучение изображений") }
                     Text("Пары данных")
                     if (pairs.size > 100) Text("Показаны последние 100 из ${pairs.size} пар.")
                     pairs.takeLast(100).forEachIndexed { i, p ->
