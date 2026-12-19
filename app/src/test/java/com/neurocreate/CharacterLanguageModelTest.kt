@@ -507,6 +507,32 @@ class CharacterLanguageModelTest {
     }
 
     @Test
+    fun automaticOptimizerSearchUsesHeldOutDataAndPersistsConcreteWinner() {
+        val changes = mutableListOf<TrainingStrategyStatus>()
+        val model = CharacterLanguageModel.train(
+            data = listOf(
+                "что такое вода" to "Вода — жидкость.",
+                "что такое лёд" to "Лёд — твёрдая вода."
+            ),
+            hiddenSize = 8,
+            learningRate = 0.005,
+            optimizer = Optimizer.AUTO,
+            targetErrorPercent = 100.0,
+            onProgress = { _, _, _ -> },
+            shouldStop = { false },
+            validationData = listOf("что такое пар" to "Пар — газообразная вода."),
+            onStrategyChanged = { changes += it }
+        )
+
+        assertEquals(5, changes.size)
+        assertEquals(listOf(2, 3, 4, 5, 1), changes.map { it.candidate })
+        assertTrue(changes.last().generationCompleted)
+        assertEquals(2, changes.last().generation)
+        assertTrue(model.history.isNotEmpty())
+        assertTrue(model.history.all { it.loss.isFinite() })
+    }
+
+    @Test
     fun sampledGenerationIsReproducibleAndValidatesControls() {
         val model = CharacterLanguageModel.train(
             data = listOf("привет" to "здравствуйте"),
