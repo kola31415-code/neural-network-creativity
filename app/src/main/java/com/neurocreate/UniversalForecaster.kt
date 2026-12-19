@@ -31,7 +31,7 @@ class UniversalForecaster {
         require(lines.sumOf { it.length.toLong() } <= MAX_INPUT_CHARACTERS) {
             "Слишком большой объём текста для одного прогноза."
         }
-        val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        val clean = expandNumericInput(lines)
         require(clean.size in 3..10_000) { "Нужно от 3 до 10 000 наблюдений." }
 
         val numericValues = clean.map(::numericValue)
@@ -47,6 +47,15 @@ class UniversalForecaster {
                 "Смешаны числа и текстовые события. Используй один тип данных за один прогноз."
             )
         }
+    }
+
+    // Accept a pasted series as well as one observation per line.
+    // A comma followed by whitespace is a separator; a decimal comma stays intact.
+    private fun expandNumericInput(lines: List<String>): List<String> {
+        val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return clean
+        val tokens = clean.flatMap { it.split(Regex("[;\\\\s]+|,(?=\\\\s)")).filter { part -> part.isNotBlank() } }
+        return if (tokens.isNotEmpty() && tokens.all { numericValue(it) != null }) tokens else clean
     }
 
     private fun numericValue(line: String): Double? {
