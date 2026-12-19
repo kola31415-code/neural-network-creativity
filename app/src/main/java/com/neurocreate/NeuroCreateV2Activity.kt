@@ -544,7 +544,7 @@ private fun EventPredictionScreen() {
         
         OutlinedTextField(
             value = historyText,
-            onValueChange = { historyText = it.take(12000); forecast = null },
+            onValueChange = { historyText = it.take(12000); forecast = null; message = "" },
             label = { Text("Число или событие на строку") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 5
@@ -573,17 +573,11 @@ private fun EventPredictionScreen() {
         if (message.isNotBlank()) Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
 
         forecast?.numeric?.let { numeric ->
-            Text("Числовой прогноз · ${numeric.observations} наблюдений", style = MaterialTheme.typography.titleMedium)
+            Text("Числовой прогноз", style = MaterialTheme.typography.titleMedium)
             numeric.points.forEach { point ->
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Шаг +${point.step}", style = MaterialTheme.typography.titleMedium)
-                        Text("Оценка: ${"%.3f".format(point.value)}")
-                        Text("Ориентировочный диапазон: ${"%.3f".format(point.lowerBound)} — ${"%.3f".format(point.upperBound)}")
-                    }
-                }
+                Text("+${point.step}: ${"%.3f".format(point.value)}  ·  ${"%.3f".format(point.lowerBound)} — ${"%.3f".format(point.upperBound)}")
             }
-            Text("Ошибка проверки на истории (MAE): ${"%.4f".format(numeric.validationMae)}")
+            Text("MAE: ${"%.4f".format(numeric.validationMae)}", style = MaterialTheme.typography.bodySmall)
         }
 
         forecast?.events?.let { events ->
