@@ -155,12 +155,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, mod
             try {
                 val canvas = Canvas(fitted)
                 canvas.drawColor(android.graphics.Color.BLACK)
-                val scale = minOf(32f / source.width, 32f / source.height)
-                val width = source.width * scale
-                val height = source.height * scale
+                val fit = ImageFitCalculator.fit(source.width, source.height)
                 val destination = RectF(
-                    (32f - width) / 2f, (32f - height) / 2f,
-                    (32f + width) / 2f, (32f + height) / 2f
+                    fit.left, fit.top, fit.left + fit.width, fit.top + fit.height
                 )
                 canvas.drawBitmap(source, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
                 return DoubleArray(32 * 32) { index ->
