@@ -387,6 +387,7 @@ class CharacterLanguageModel private constructor(
                 ?: TrainingStrategy(optimizer, 1.0, 0.9, 0.0, 1.0)
             var activeOptimizer = activeStrategy.optimizer
             var activeLearningRate = learningRate * activeStrategy.learningRateScale
+            val history = mutableListOf<LanguageTrainingPoint>()
 
             fun resetOptimizerState() {
                 m.forEach { it.fill(0.0) }
@@ -509,7 +510,6 @@ class CharacterLanguageModel private constructor(
                 return (lossTotal / tokenTotal) to (100.0 * (1.0 - correctTotal.toDouble() / tokenTotal))
             }
 
-            val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             // For a zero target, evaluate every 1,000 epochs and repeat
             // only if the measured answer-token error is still above 0.1%.
