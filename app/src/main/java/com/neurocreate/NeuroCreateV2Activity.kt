@@ -535,17 +535,17 @@ private fun ChatFirstApp(directory: String) {
 private fun EventPredictionScreen() {
     var historyText by remember { mutableStateOf("") }
     var forecast by remember { mutableStateOf<UniversalForecast?>(null) }
-    var message by remember { mutableStateOf("Вставь числовой ряд или последовательность событий. Тип данных определяется автоматически.") }
+    var message by remember { mutableStateOf("") }
     Column(
         Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Прогноз", style = MaterialTheme.typography.headlineSmall)
-        Text("По одному числу или событию на строку.")
+        
         OutlinedTextField(
             value = historyText,
             onValueChange = { historyText = it.take(12000); forecast = null },
-            label = { Text("Исходные данные") },
+            label = { Text("Число или событие на строку") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 5
         )
@@ -555,11 +555,11 @@ private fun EventPredictionScreen() {
                     val rows = historyText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
                     forecast = UniversalForecaster().predict(rows)
                     message = if (forecast?.numeric != null) {
-                        "Распознаны числовые данные. Использована комбинация нескольких методов, веса выбраны по проверке на истории."
+                        ""
                     } else if (forecast?.events?.predictions.isNullOrEmpty()) {
                         "Распознаны события, но повторяющихся переходов пока недостаточно для прогноза."
                     } else {
-                        "Распознаны события. Найдено ${forecast?.events?.matchedTransitions ?: 0} похожих переходов. Это не гарантия."
+                        ""
                     }
                 } catch (e: IllegalArgumentException) {
                     forecast = null
@@ -570,7 +570,7 @@ private fun EventPredictionScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Построить прогноз") }
 
-        Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
+        if (message.isNotBlank()) Text(message, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
 
         forecast?.numeric?.let { numeric ->
             Text("Числовой прогноз · ${numeric.observations} наблюдений", style = MaterialTheme.typography.titleMedium)
