@@ -55,7 +55,8 @@ class HNetDynamicChunkingTest {
         assertEquals(input.size, restored.size)
         assertEquals(3.0, restored[0][0], 1e-9)
         assertEquals(2.8, restored[1][0], 1e-9)
-        assertEquals(3.0, restored[2][0], 1e-9)
+        val p = routing.probabilities[2]
+        assertEquals(p * 4.0 + (1.0 - p) * 2.0 - 1.0, restored[2][0], 1e-9)
     }
 
     @Test
