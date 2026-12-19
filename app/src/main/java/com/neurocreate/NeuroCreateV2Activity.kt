@@ -39,6 +39,14 @@ class NeuroCreateV2Activity : ComponentActivity() {
 private data class PairRow(val id: Long, val prompt: String, val answer: String)
 private data class ChatLine(val user: Boolean, val text: String)
 
+private fun isNumericSeries(text: String): Boolean {
+    val parts = text.trim().split(Regex("[;\\s]+|,(?=\\s)")).filter { it.isNotBlank() }
+    return parts.size >= 3 && parts.all { it.replace(',', '.').toDoubleOrNull()?.isFinite() == true }
+}
+
+private fun isForecastRequest(text: String): Boolean =
+    text.startsWith("/прогноз", ignoreCase = true) || isNumericSeries(text)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatFirstApp(directory: String) {
@@ -375,7 +383,7 @@ private fun ChatFirstApp(directory: String) {
                         IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !generating && !benchmarking) { Text("▧") }
                         OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Сообщение") }, enabled = !generating)
                         IconButton(
-                            enabled = chatInput.isNotBlank() && !generating && (active != null || chatInput.startsWith("/прогноз", ignoreCase = true)),
+                            enabled = chatInput.isNotBlank() && !generating && (active != null || isForecastRequest(chatInput)),
                             onClick = {
                                 val text = chatInput.trim(); chatInput = ""; messages = messages + ChatLine(true, text); generating = true
                                 val model = active?.model
@@ -384,8 +392,8 @@ private fun ChatFirstApp(directory: String) {
                                         // The current RNN is trained on single question-answer pairs, not serialized multi-turn transcripts.
                                         // Feed the exact current user message so inference matches the training prompt distribution.
                                         val response = withContext(Dispatchers.Default) {
-                                            if (text.startsWith("/прогноз", ignoreCase = true)) {
-                                                val rows = text.substringAfter("/прогноз", "").trim().lines().filter { it.isNotBlank() }
+                                            if (isForecastRequest(text)) {
+                                                val rows = (if (text.startsWith("/прогноз", ignoreCase = true)) text.drop(8).trim() else text).lines().filter { it.isNotBlank() }
                                                 val result = UniversalForecaster().predict(rows)
                                                 result.numeric?.let { numeric ->
                                                     val history = rows.flatMap { it.split(Regex("[;\\s]+|,(?=\\s)")).filter { part -> part.isNotBlank() } }.mapNotNull { it.replace(',', '.').toDoubleOrNull() }
@@ -408,7 +416,7 @@ private fun ChatFirstApp(directory: String) {
                                         }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
                                     } catch (e: Exception) {
-                                        val detail = if (text.startsWith("/прогноз", ignoreCase = true) && e is IllegalArgumentException) e.message else null
+                                        val detail = if (isForecastRequest(text) && e is IllegalArgumentException) e.message else null
                                         messages = messages + ChatLine(false, detail ?: "Не удалось сформировать ответ. Попробуй ещё раз.")
                                     } finally {
                                         generating = false
