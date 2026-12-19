@@ -92,6 +92,33 @@ class ConvolutionalClassifierTest {
     }
 
     @Test
+    fun evolutionarySearchTestsFiveMethodsAndChangesOnlyAtTwentyEpochBoundaries() {
+        val model = ConvolutionalClassifier(config())
+        val training = listOf(
+            CnnImage(DoubleArray(12 * 12) { if (it % 12 in 3..8) 1.0 else 0.0 }, 0),
+            CnnImage(DoubleArray(12 * 12) { if (it / 12 in 3..8) 1.0 else 0.0 }, 1)
+        )
+        val validation = listOf(
+            CnnImage(DoubleArray(12 * 12) { if (it % 12 in 2..9) 1.0 else 0.0 }, 0),
+            CnnImage(DoubleArray(12 * 12) { if (it / 12 in 2..9) 1.0 else 0.0 }, 1)
+        )
+        val selections = mutableListOf<TrainingStrategyStatus>()
+        val history = model.train(
+            training = training,
+            validation = validation,
+            epochs = 100,
+            cooldownMillis = { 0L },
+            onStrategyChanged = { selections += it }
+        )
+
+        assertEquals(100, history.size)
+        assertEquals(listOf(2, 3, 4, 5, 1), selections.map { it.candidate })
+        assertEquals(listOf(false, false, false, false, true), selections.map { it.generationCompleted })
+        assertEquals(2, selections.last().generation)
+        assertTrue(history.all { it.optimizerName.isNotBlank() })
+    }
+
+    @Test
     fun multiViewPredictionMatchesAverageClassProbabilities() {
         val model = ConvolutionalClassifier(config())
         val first = CnnImage(DoubleArray(12 * 12) { if (it % 12 < 6) 1.0 else 0.0 })
