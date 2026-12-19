@@ -92,6 +92,29 @@ class ConvolutionalClassifierTest {
     }
 
     @Test
+    fun shortTrainingUsesAdamWithoutStartingIncompleteEvolutionaryGeneration() {
+        val model = ConvolutionalClassifier(config())
+        val training = listOf(
+            CnnImage(DoubleArray(12 * 12) { if (it % 12 < 6) 1.0 else 0.0 }, 0),
+            CnnImage(DoubleArray(12 * 12) { if (it / 12 < 6) 1.0 else 0.0 }, 1)
+        )
+        val selected = mutableListOf<TrainingStrategyStatus>()
+
+        val history = model.train(
+            training = training,
+            validation = training,
+            epochs = 20,
+            cooldownMillis = { 0L },
+            onStrategyChanged = { selected += it }
+        )
+
+        assertEquals(20, history.size)
+        assertTrue(selected.isEmpty())
+        assertTrue(history.all { it.optimizerName.startsWith("ADAM") })
+        assertTrue(history.all { it.generation == 0 && it.candidate == 1 })
+    }
+
+    @Test
     fun evolutionarySearchTestsFiveMethodsAndChangesOnlyAtTwentyEpochBoundaries() {
         val model = ConvolutionalClassifier(config())
         val training = listOf(
