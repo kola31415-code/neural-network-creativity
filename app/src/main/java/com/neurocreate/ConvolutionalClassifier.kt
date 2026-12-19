@@ -48,6 +48,19 @@ data class CnnTrainingPoint(
  * Input layout is CHW; callers should resize/normalize images before constructing CnnImage.
  * This intentionally has no network or native-runtime dependency.
  */
+
+/** Select one balanced validation example per known class for evolutionary fitness. */
+internal fun selectCnnSearchValidation(
+    validation: List<CnnImage>,
+    classCount: Int
+): List<CnnImage> {
+    require(classCount in 2..128) { "Class count must be between 2 and 128." }
+    return validation.groupBy { it.label }
+        .values
+        .mapNotNull { samples -> samples.firstOrNull() }
+        .take(classCount)
+}
+
 class ConvolutionalClassifier(config: CnnConfig) {
     val config: CnnConfig = validateConfig(config)
     private val convWidth = config.imageWidth - config.kernelSize + 1
@@ -192,9 +205,8 @@ class ConvolutionalClassifier(config: CnnConfig) {
         } else null
         var activeStrategy = selector?.currentStrategy
             ?: TrainingStrategy(Optimizer.ADAM, 1.0, 0.9, 0.0, 5.0)
-        val searchValidation = validation.groupBy { it.label }.values
-            .mapNotNull { it.firstOrNull() }
-            .take(64)
+        // Evaluate every class: CnnConfig supports up to 128 labels.
+        val searchValidation = selectCnnSearchValidation(validation, config.classes)
 
         fun evaluateSearchSet(): Pair<Double, Double> {
             var lossTotal = 0.0
