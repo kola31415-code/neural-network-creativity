@@ -98,7 +98,7 @@ class UniversalForecaster {
             smoothed = 0.3 * actual + 0.7 * smoothed
         }
 
-        val weights = calculateWeights(names, historicalErrors, magnitude)
+        val weights = calculateWeights(names, historicalErrors, (absoluteSum / values.size).coerceAtLeast(1.0))
         val last = values.last()
         val average = prefixSum / values.size
         val drift = (last - values.first()) / (values.size - 1)
