@@ -289,7 +289,9 @@ class CharacterLanguageModel private constructor(
             onProgress: (Int, Double, Double) -> Unit,
             shouldStop: () -> Boolean,
             cooldownMillis: Long = 0L,
-            thermalCooldownMillis: () -> Long = { 0L }
+            thermalCooldownMillis: () -> Long = { 0L },
+            validationData: List<Pair<String, String>> = emptyList(),
+            onStrategyChanged: (TrainingStrategyStatus) -> Unit = {}
         ): CharacterLanguageModel {
             require(data.isNotEmpty() && data.size <= 300)
             require(hiddenSize in 8..128 && learningRate.isFinite() && learningRate in 1e-6..1.0)
@@ -333,6 +335,34 @@ class CharacterLanguageModel private constructor(
             }
             require(sequences.sumOf { it.tokens.size } <= 30_000) { "Слишком много токенов. Сократи обучающую выборку." }
 
+            require(validationData.size <= 300) { "Проверочная выборка не должна превышать 300 примеров." }
+            val normalizedValidation = validationData.map { (question, answer) ->
+                require(question.isNotBlank() && answer.isNotBlank()) {
+                    "Проверочные запросы и ответы не должны быть пустыми."
+                }
+                require(question.length <= 1_900 && answer.length <= 500) {
+                    "Проверочный запрос или ответ превышает допустимую длину."
+                }
+                question.trim() to answer.trim()
+            }
+            require(normalizedValidation.none { validation ->
+                cleanData.any { trained -> trained.first.equals(validation.first, ignoreCase = true) }
+            }) { "Проверочные вопросы должны отличаться от обучающих." }
+            val metricData = if (normalizedValidation.isEmpty()) cleanData else
+                normalizedValidation.distinctBy { it.first.lowercase() to it.second.lowercase() }
+            val evaluationSequences = metricData.map { (question, answer) ->
+                val promptIds = tokenizer.encode(CharacterTokens.questionPrompt(question))
+                val answerIds = tokenizer.encode(answer) +
+                    intArrayOf(if (tokenizer.isLegacy) tokenizer.endTokenId else BpeTokenizer.EOS_ID)
+                LanguageTrainingSequence(promptIds + answerIds, promptIds.size)
+            }
+            require(evaluationSequences.isNotEmpty() && evaluationSequences.all { it.answerStart in 1 until it.tokens.size }) {
+                "Не удалось подготовить независимую проверочную выборку."
+            }
+            require(evaluationSequences.sumOf { it.tokens.size } <= 30_000) {
+                "Проверочная выборка слишком велика."
+            }
+
             val vocab = tokenizer.vocabSize
             val random = Random.Default
             val wx = Array(hiddenSize) { DoubleArray(vocab) { random.nextDouble(-0.08, 0.08) } }
@@ -350,6 +380,34 @@ class CharacterLanguageModel private constructor(
             val v = params.map { DoubleArray(it.size) }
             val deltaAvg = params.map { DoubleArray(it.size) }
             var optimizerStep = 0
+            val autoSelector = if (optimizer == Optimizer.AUTO) {
+                EvolutionaryTrainingSelector(seed = cleanData.hashCode())
+            } else null
+            var activeStrategy = autoSelector?.currentStrategy
+                ?: TrainingStrategy(
+                    optimizer, 1.0, 0.9,
+                    if (optimizer == Optimizer.ADAMW) 0.01 else 0.0,
+                    1.0
+                )
+            var activeOptimizer = activeStrategy.optimizer
+            var activeLearningRate = learningRate * activeStrategy.learningRateScale
+            val history = mutableListOf<LanguageTrainingPoint>()
+
+            fun resetOptimizerState() {
+                m.forEach { it.fill(0.0) }
+                v.forEach { it.fill(0.0) }
+                deltaAvg.forEach { it.fill(0.0) }
+                optimizerStep = 0
+            }
+
+            fun buildModel(): CharacterLanguageModel {
+                val savedStrategy = autoSelector?.bestStrategy
+                return CharacterLanguageModel(
+                    hiddenSize, savedStrategy?.optimizer ?: optimizer,
+                    if (savedStrategy != null) learningRate * savedStrategy.learningRateScale else learningRate,
+                    wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer
+                )
+            }
 
             fun update(grads: List<DoubleArray>) {
                 require(grads.all { row -> row.all(Double::isFinite) }) {
@@ -358,23 +416,23 @@ class CharacterLanguageModel private constructor(
                 optimizerStep++
                 val normSquared = grads.sumOf { row -> row.sumOf { value -> value * value } }
                 val gradientNorm = kotlin.math.sqrt(normSquared)
-                val clipScale = if (gradientNorm.isFinite() && gradientNorm > 1.0) 1.0 / gradientNorm else 1.0
+                val clipScale = if (gradientNorm.isFinite() && gradientNorm > activeStrategy.gradientClipNorm) activeStrategy.gradientClipNorm / gradientNorm else 1.0
                 params.indices.forEach { p ->
                     for (i in params[p].indices) {
                         val g = (grads[p][i] * clipScale).coerceIn(-5.0, 5.0)
-                        params[p][i] -= when (optimizer) {
-                            Optimizer.SGD -> learningRate * g
+                        params[p][i] -= when (activeOptimizer) {
+                            Optimizer.SGD -> activeLearningRate * g
                             Optimizer.MOMENTUM -> {
-                                m[p][i] = 0.9 * m[p][i] + g
-                                learningRate * m[p][i]
+                                m[p][i] = activeStrategy.momentum * m[p][i] + g
+                                activeLearningRate * m[p][i]
                             }
                             Optimizer.RMSPROP -> {
                                 v[p][i] = 0.99 * v[p][i] + 0.01 * g * g
-                                learningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
+                                activeLearningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
                             }
                             Optimizer.ADAGRAD -> {
                                 v[p][i] += g * g
-                                learningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
+                                activeLearningRate * g / (kotlin.math.sqrt(v[p][i]) + 1e-8)
                             }
                             Optimizer.ADADELTA -> {
                                 v[p][i] = 0.95 * v[p][i] + 0.05 * g * g
@@ -386,7 +444,7 @@ class CharacterLanguageModel private constructor(
                             Optimizer.LION -> {
                                 val direction = kotlin.math.sign(0.9 * m[p][i] + 0.1 * g)
                                 m[p][i] = 0.99 * m[p][i] + 0.01 * g
-                                learningRate * direction
+                                activeLearningRate * direction
                             }
                             Optimizer.NADAM -> {
                                 // NAdam uses the bias-corrected first moment plus the
@@ -399,16 +457,17 @@ class CharacterLanguageModel private constructor(
                                 val mHat = m[p][i] / bias1
                                 val vHat = v[p][i] / bias2
                                 val nesterovMoment = 0.9 * mHat + 0.1 * g / bias1
-                                learningRate * nesterovMoment / (kotlin.math.sqrt(vHat) + 1e-8)
+                                activeLearningRate * nesterovMoment / (kotlin.math.sqrt(vHat) + 1e-8)
                             }
                             Optimizer.ADAMW, Optimizer.ADAM -> {
                                 m[p][i] = 0.9 * m[p][i] + 0.1 * g
                                 v[p][i] = 0.999 * v[p][i] + 0.001 * g * g
                                 val mh = m[p][i] / (1.0 - 0.9.pow(optimizerStep))
                                 val vh = v[p][i] / (1.0 - 0.999.pow(optimizerStep))
-                                val adam = learningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
-                                if (optimizer == Optimizer.ADAMW) adam + learningRate * 0.01 * params[p][i] else adam
+                                val adam = activeLearningRate * mh / (kotlin.math.sqrt(vh) + 1e-8)
+                                if (activeOptimizer == Optimizer.ADAMW) adam + activeLearningRate * activeStrategy.weightDecay * params[p][i] else adam
                             }
+                            Optimizer.AUTO -> error("AUTO нельзя использовать как конкретный оптимизатор.")
                         }
                     }
                 }
@@ -423,7 +482,7 @@ class CharacterLanguageModel private constructor(
                 var lossTotal = 0.0
                 var correctTotal = 0
                 var tokenTotal = 0
-                for (trainingSequence in sequences) {
+                for (trainingSequence in evaluationSequences) {
                     val sequence = trainingSequence.tokens
                     val answerStart = trainingSequence.answerStart
                     var state = DoubleArray(hiddenSize)
@@ -455,25 +514,26 @@ class CharacterLanguageModel private constructor(
                 return (lossTotal / tokenTotal) to (100.0 * (1.0 - correctTotal.toDouble() / tokenTotal))
             }
 
-            val history = mutableListOf<LanguageTrainingPoint>()
             val zeroTarget = targetErrorPercent == 0.0
             // For a zero target, evaluate every 1,000 epochs and repeat
             // only if the measured answer-token error is still above 0.1%.
             // The six-round ceiling keeps the workload bounded on mobile devices.
-            val blockSize = if (zeroTarget) 1_000 else 100
+            val blockSize = if (autoSelector != null) 100 else if (zeroTarget) 1_000 else 100
             val maxEpochs = if (zeroTarget) 60_000 else 5_000
             val maxBlocks = (maxEpochs + blockSize - 1) / blockSize
             var epoch = 0
             var finalLoss = Double.POSITIVE_INFINITY
             var finalError = 100.0
             var blocks = 0
+            var autoWindowStart = if (autoSelector != null) evaluateAfterEpoch() else (Double.POSITIVE_INFINITY to 100.0)
+            var lastAutoEvaluation: Pair<Double, Double>? = null
             while (blocks < maxBlocks) {
                 repeat(blockSize) {
                     if (shouldStop()) {
-                        require(history.isNotEmpty()) {
-                            "Обучение остановлено до первой завершённой эпохи. Случайные веса не сохранены."
+                        require(epoch > 0 || history.isNotEmpty()) {
+                            "Обучение остановлено до первой эпохи. Случайные веса не сохранены."
                         }
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
+                        return buildModel()
                     }
                     epoch++
                     var count = 0
@@ -598,10 +658,10 @@ class CharacterLanguageModel private constructor(
                         update(batch.map { row -> DoubleArray(row.size) { index -> row[index] / pendingExamples } })
                     }
                     if (count == 0) {
-                        require(history.isNotEmpty()) {
+                        require(epoch > 1 || history.isNotEmpty()) {
                             "Обучение остановлено до первого обновления весов. Модель не сохранена."
                         }
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
+                        return buildModel()
                     }
                     if (cooldownMillis > 0L) Thread.sleep(cooldownMillis)
                     if (stopRequested || shouldStop()) {
@@ -611,23 +671,44 @@ class CharacterLanguageModel private constructor(
                         finalError = evaluated.second
                         history += LanguageTrainingPoint(epoch, finalLoss, finalError)
                         onProgress(epoch, finalLoss, finalError)
-                        return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
+                        return buildModel()
+                    }
+                    if (autoSelector != null && epoch % autoSelector.trialEpochs == 0) {
+                        val evaluated = evaluateAfterEpoch()
+                        val score = (autoWindowStart.first - evaluated.first) +
+                            (autoWindowStart.second - evaluated.second) / 100.0 * 0.02
+                        val selected = autoSelector.completeTrial(score)
+                        autoWindowStart = evaluated
+                        lastAutoEvaluation = evaluated
+                        activeStrategy = selected.strategy
+                        activeOptimizer = activeStrategy.optimizer
+                        activeLearningRate = learningRate * activeStrategy.learningRateScale
+                        resetOptimizerState()
+                        history += LanguageTrainingPoint(epoch, evaluated.first, evaluated.second)
+                        onProgress(epoch, evaluated.first, evaluated.second)
+                        onStrategyChanged(selected)
                     }
                 }
                 // Evaluate once per block, using one consistent set of updated weights.
                 // This avoids doubling the cost of every individual epoch on mobile.
-                val evaluated = evaluateAfterEpoch()
+                val evaluated = if (autoSelector != null && lastAutoEvaluation != null && epoch % autoSelector.trialEpochs == 0) {
+                    requireNotNull(lastAutoEvaluation)
+                } else {
+                    evaluateAfterEpoch()
+                }
                 finalLoss = evaluated.first
                 finalError = evaluated.second
                 blocks++
-                history += LanguageTrainingPoint(epoch, finalLoss, finalError)
-                onProgress(epoch, finalLoss, finalError)
+                if (autoSelector == null || epoch % autoSelector.trialEpochs != 0) {
+                    history += LanguageTrainingPoint(epoch, finalLoss, finalError)
+                    onProgress(epoch, finalLoss, finalError)
+                }
                 val stopThreshold = if (zeroTarget) 0.1 else targetErrorPercent
                 val isEvaluationRound = !zeroTarget || blocks % 10 == 0
                 if (isEvaluationRound && finalError <= stopThreshold) break
-                if (zeroTarget && blocks >= 60) break
+                if (zeroTarget && epoch >= maxEpochs) break
             }
-            return CharacterLanguageModel(hiddenSize, optimizer, learningRate, wx, wh, bh, tau, equilibrium, useLiquidLayer, wy, by, history, tokenizer)
+            return buildModel()
         }
 
         fun load(file: File): CharacterLanguageModel {

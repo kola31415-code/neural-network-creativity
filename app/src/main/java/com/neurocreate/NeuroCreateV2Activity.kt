@@ -54,11 +54,11 @@ private fun ChatFirstApp(directory: String) {
     var targetError by remember { mutableStateOf("5") }
     var rateText by remember { mutableStateOf("0.01") }
     var errorPercent by remember { mutableDoubleStateOf(100.0) }
-    var optimizer by remember { mutableStateOf(Optimizer.ADAM) }
+    var optimizer by remember { mutableStateOf(Optimizer.AUTO) }
+    var trainingMethod by remember { mutableStateOf("Автоподбор стратегий") }
     val stopSignal = remember { AtomicBoolean(false) }
     var hidden by remember { mutableStateOf("32") }
     var useLiquidLayer by remember { mutableStateOf(true) }
-    var economyMode by remember { mutableStateOf(true) }
     val thermalStatus = remember { mutableIntStateOf(-1) }
     val thermalStatusCode = remember { AtomicInteger(-1) }
     DisposableEffect(context) {
@@ -111,11 +111,11 @@ private fun ChatFirstApp(directory: String) {
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
                 NavigationBar {
-                    listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз").forEachIndexed { i, label ->
+                    listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз", "Изображения").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
-                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "↗")[i]) },
+                            icon = { Text(listOf("⚙", "◉", "▣", "⌁", "↗", "▧")[i]) },
                             label = { Text(label) }
                         )
                     }
@@ -126,14 +126,11 @@ private fun ChatFirstApp(directory: String) {
             when (tab) {
                 0 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Единый центр обучения", style = MaterialTheme.typography.headlineSmall)
-                    Text("Добавляй пары «вопрос — ответ» или вставляй обычный текст для обучения продолжению. Сеть использует байтовую BPE-токенизацию и учится предсказывать следующий подсловный токен.")
-                    Text("Важно: один-два примера не создают универсального собеседника. Добавляй разнообразные и непротиворечивые пары; проверочные примеры храни отдельно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(modelName, { modelName = it.take(48) }, label = { Text("Название нейросети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(prompt, { prompt = it.take(1900) }, label = { Text("Запрос пользователя (до 1900 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(answer, { answer = it.take(500) }, label = { Text("Ожидаемый ответ (до 500 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Divider()
                     Text("Обучение на обычном тексте", style = MaterialTheme.typography.titleMedium)
-                    Text("Вставь статью, заметку или несколько абзацев. Приложение разобьёт текст на фрагменты и создаст примеры продолжения — вручную составлять вопросы и ответы не нужно.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                     OutlinedTextField(value = corpusText, onValueChange = { corpusText = it.take(6_000) }, label = { Text("Текст для обучения (до 6 000 символов)") }, modifier = Modifier.fillMaxWidth(), minLines = 5, maxLines = 10)
                     Text("Символов: ${corpusText.length}/6000 · Текст будет добавлен к общей обучающей выборке.")
                     OutlinedButton(enabled = !training && corpusText.isNotBlank(), onClick = {
@@ -193,25 +190,6 @@ private fun ChatFirstApp(directory: String) {
                         }
                         Switch(checked = useLiquidLayer, onCheckedChange = { useLiquidLayer = it })
                     }
-                    Text(if (useLiquidLayer) "LTC включён: градиенты проходят через время, tau и равновесное состояние обучаются вместе с весами." else "Используется обычный tanh-RNN.")
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Экономный режим", style = MaterialTheme.typography.titleMedium)
-                            Text("Низкий приоритет CPU и паузы при повышении температуры. Обучение медленнее, нагрузка мягче.", style = MaterialTheme.typography.bodySmall)
-                            Text("Тепловой статус: " + when (thermalStatus.intValue) {
-                                PowerManager.THERMAL_STATUS_NONE -> "нормальный"
-                                PowerManager.THERMAL_STATUS_LIGHT -> "лёгкий нагрев"
-                                PowerManager.THERMAL_STATUS_MODERATE -> "умеренный нагрев"
-                                PowerManager.THERMAL_STATUS_SEVERE -> "сильный нагрев"
-                                PowerManager.THERMAL_STATUS_CRITICAL -> "критический"
-                                PowerManager.THERMAL_STATUS_EMERGENCY -> "аварийный"
-                                PowerManager.THERMAL_STATUS_SHUTDOWN -> "защита отключения"
-                                else -> "недоступен на этом Android"
-                            }, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(checked = economyMode, onCheckedChange = { economyMode = it })
-                    }
-                    Text("Токенизация: byte-level BPE. Частые последовательности байтов объединяются в подсловные токены; редкие символы и эмодзи сохраняются через UTF-8 byte fallback.")
                     Button(enabled = !training && pairs.isNotEmpty(), onClick = {
                         val target = targetError.trim().replace(',', '.').toDoubleOrNull()
                         val neuronCount = hidden.toIntOrNull()
@@ -222,6 +200,7 @@ private fun ChatFirstApp(directory: String) {
                         stopSignal.set(false)
                         training = true; progress = 0; loss = 0.0; errorPercent = 100.0; chart = emptyList(); error = null
                         status = "Построение BPE-словаря и подготовка последовательностей…"
+                        trainingMethod = if (optimizer == Optimizer.AUTO && validationPairs.isEmpty()) "Автоподбор — оценка пока по обучающим данным" else "Подготовка проверки стратегий"
                         val data = pairs.map { it.prompt to it.answer }
                         val name = modelName.trim()
                         scope.launch {
@@ -229,7 +208,7 @@ private fun ChatFirstApp(directory: String) {
                             try {
                                 val trained = withContext(Dispatchers.Default) {
                                     val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
-                                    if (economyMode) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                                     try {
                                         CharacterLanguageModel.train(
                                             data, neuronCount!!, learningRate!!, optimizer, target!!,
@@ -238,7 +217,7 @@ private fun ChatFirstApp(directory: String) {
                                                 scope.launch { progress = e; loss = l; errorPercent = errorRate }
                                             },
                                             shouldStop = { stopSignal.get() || !trainingContext.isActive },
-                                            cooldownMillis = if (economyMode) 8L else 0L,
+                                            cooldownMillis = 8L,
                                             thermalCooldownMillis = {
                                                 when (thermalStatusCode.get()) {
                                                     PowerManager.THERMAL_STATUS_MODERATE -> 12L
@@ -247,6 +226,12 @@ private fun ChatFirstApp(directory: String) {
                                                     PowerManager.THERMAL_STATUS_EMERGENCY,
                                                     PowerManager.THERMAL_STATUS_SHUTDOWN -> 100L
                                                     else -> 0L
+                                                }
+                                            },
+                                            validationData = validationPairs.map { it.prompt to it.answer },
+                                            onStrategyChanged = { selection ->
+                                                scope.launch {
+                                                    trainingMethod = "Поколение ${selection.generation} · вариант ${selection.candidate}/${selection.candidateCount}: ${selection.strategy.description} · лучший: ${selection.bestStrategy.description}"
                                                 }
                                             }
                                         )
@@ -270,11 +255,11 @@ private fun ChatFirstApp(directory: String) {
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text("Эпоха: $progress · Loss: ${"%.5f".format(loss)} · Ошибка: ${"%.2f".format(errorPercent)}%")
+                        Text("Метод: $trainingMethod", style = MaterialTheme.typography.bodySmall)
                         Text(if (targetError.toDoubleOrNull() == 0.0) "Режим 0%: проверка каждые 10 000 эпох, максимум 5 повторов после первой проверки." else "Обучение продолжается до достижения заданной ошибки или ручной остановки.")
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text("Обучение выполняется локально. Долгие запуски нагревают телефон и расходуют заряд. Если цель недостижима, останови процесс — текущие веса сохранятся.")
                 }
                 1 -> Column(Modifier.padding(padding).padding(12.dp).fillMaxSize()) {
                     Text(active?.name ?: "Модель не выбрана", color = Color(0xFFBDBDBD))
@@ -376,7 +361,6 @@ private fun ChatFirstApp(directory: String) {
                 }
                 2 -> Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Хранилище нейросетей", style = MaterialTheme.typography.headlineSmall)
-                    Text("Модели сохраняются во внутренней памяти приложения и доступны без интернета.")
                     if (models.isEmpty()) Text("Пока нет сохранённых моделей.")
                     models.forEach { model ->
                         ElevatedCard {
@@ -417,14 +401,12 @@ private fun ChatFirstApp(directory: String) {
                 3 -> Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Визуализация данных", style = MaterialTheme.typography.headlineSmall)
                     Text("Количество обучающих примеров: ${pairs.size}")
-                    Text("В выборке могут быть как пары «вопрос — ответ», так и примеры продолжения обычного текста.")
                     Text("Количество символов в запросах и контексте: ${pairs.sumOf { it.prompt.length }}")
                     Text("Количество символов в ожидаемых ответах: ${pairs.sumOf { it.answer.length }}")
                     Text("Частота символов в исходных данных")
                     TokenDistribution(pairs)
                     Divider()
                     Text("Независимая проверка качества RNN", style = MaterialTheme.typography.titleLarge)
-                    Text("Добавь вопросы и эталонные ответы, которых нет в обучающей выборке. Проверка не изменяет веса модели и показывает teacher-forced метрики.")
                     OutlinedTextField(validationPrompt, { validationPrompt = it.take(1_900) }, label = { Text("Проверочный вопрос") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(validationAnswer, { validationAnswer = it.take(500) }, label = { Text("Эталонный ответ") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(
@@ -491,6 +473,12 @@ private fun ChatFirstApp(directory: String) {
                         Text("${pairs.size - minOf(pairs.size, 100) + i + 1}. «${p.prompt}» → «${p.answer}»")
                     }
                 }
+                4 -> EventPredictionScreen()
+                5 -> CnnImageLab(
+                    directory = java.io.File(directory, "neuro_models/cnn"),
+                    onBackToRnn = { tab = 0 },
+                    modifier = Modifier.padding(padding)
+                )
                 else -> EventPredictionScreen()
             }
         }

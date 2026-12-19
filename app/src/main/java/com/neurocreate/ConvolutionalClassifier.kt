@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -34,7 +35,10 @@ data class CnnTrainingPoint(
     val epoch: Int,
     val loss: Double,
     val accuracyPercent: Double,
-    val validationAccuracyPercent: Double
+    val validationAccuracyPercent: Double,
+    val optimizerName: String = "",
+    val generation: Int = 0,
+    val candidate: Int = 0
 )
 
 /**
@@ -44,6 +48,19 @@ data class CnnTrainingPoint(
  * Input layout is CHW; callers should resize/normalize images before constructing CnnImage.
  * This intentionally has no network or native-runtime dependency.
  */
+
+/** Select one balanced validation example per known class for evolutionary fitness. */
+internal fun selectCnnSearchValidation(
+    validation: List<CnnImage>,
+    classCount: Int
+): List<CnnImage> {
+    require(classCount in 2..128) { "Class count must be between 2 and 128." }
+    return validation.groupBy { it.label }
+        .values
+        .mapNotNull { samples -> samples.firstOrNull() }
+        .take(classCount)
+}
+
 class ConvolutionalClassifier(config: CnnConfig) {
     val config: CnnConfig = validateConfig(config)
     private val convWidth = config.imageWidth - config.kernelSize + 1
@@ -157,7 +174,8 @@ class ConvolutionalClassifier(config: CnnConfig) {
         epochs: Int,
         onProgress: (CnnTrainingPoint) -> Unit = {},
         shouldStop: () -> Boolean = { false },
-        cooldownMillis: () -> Long = { 0L }
+        cooldownMillis: () -> Long = { 0L },
+        onStrategyChanged: (TrainingStrategyStatus) -> Unit = {}
     ): List<CnnTrainingPoint> {
         require(training.isNotEmpty() && training.size <= MAX_TRAINING_IMAGES)
         require(validation.isNotEmpty() && validation.size <= MAX_VALIDATION_IMAGES)
@@ -176,27 +194,141 @@ class ConvolutionalClassifier(config: CnnConfig) {
         require(validationWork in 1..MAX_VALIDATION_WORK) {
             "Проверочная выборка слишком велика для выбранной архитектуры."
         }
-        // Full validation on every epoch can dominate CPU time on mobile. Adapt
-        // the interval so the total validation work stays within a fixed budget.
         val maxValidationRuns = maxOf(1L, MAX_VALIDATION_WORK / validationWork)
         val validationInterval = ((epochs.toLong() + maxValidationRuns - 1L) / maxValidationRuns).toInt()
         var lastValidationAccuracy = 0.0
 
+        // A complete first generation needs five 20-epoch trials. Do not start
+        // evolutionary search when this run cannot finish all 100 epochs.
+        val selector = if (epochs >= 100) {
+            EvolutionaryTrainingSelector(seed = config.seed)
+        } else null
+        var activeStrategy = selector?.currentStrategy
+            ?: TrainingStrategy(Optimizer.ADAM, 1.0, 0.9, 0.0, 5.0)
+        // Evaluate every class: CnnConfig supports up to 128 labels.
+        val searchValidation = selectCnnSearchValidation(validation, config.classes)
+
+        fun evaluateSearchSet(): Pair<Double, Double> {
+            var lossTotal = 0.0
+            var correct = 0
+            for (sample in searchValidation) {
+                val probabilities = forward(sample.pixels).probabilities
+                lossTotal -= ln(probabilities[sample.label].coerceAtLeast(1e-12))
+                if (probabilities.indices.maxByOrNull { probabilities[it] } == sample.label) correct++
+            }
+            val count = searchValidation.size.coerceAtLeast(1)
+            return (lossTotal / count) to (100.0 * correct / count)
+        }
+
+        var searchWindowStart = if (selector != null) evaluateSearchSet() else (0.0 to 0.0)
+
+        // Flatten references to parameter rows once. Optimizer state is kept per row
+        // and reset only when a new 20-epoch candidate starts.
+        val parameterRows = ArrayList<DoubleArray>()
+        val kernelRowGroups = Array(config.filters) { filter ->
+            Array(config.inputChannels) { channel ->
+                IntArray(config.kernelSize) { row ->
+                    val id = parameterRows.size
+                    parameterRows.add(kernels[filter][channel][row])
+                    id
+                }
+            }
+        }
+        val convBiasGroup = parameterRows.size
+        parameterRows.add(convBias)
+        val denseWeightGroups = IntArray(config.classes) { classIndex ->
+            val id = parameterRows.size
+            parameterRows.add(denseWeights[classIndex])
+            id
+        }
+        val denseBiasGroup = parameterRows.size
+        parameterRows.add(denseBias)
+
+        val firstMoment = Array(parameterRows.size) { DoubleArray(parameterRows[it].size) }
+        val secondMoment = Array(parameterRows.size) { DoubleArray(parameterRows[it].size) }
+        val deltaAverage = Array(parameterRows.size) { DoubleArray(parameterRows[it].size) }
+        var optimizerStep = 0
+
+        fun resetOptimizerState() {
+            firstMoment.forEach { it.fill(0.0) }
+            secondMoment.forEach { it.fill(0.0) }
+            deltaAverage.forEach { it.fill(0.0) }
+            optimizerStep = 0
+        }
+
+        fun applyGradient(group: Int, index: Int, rawGradient: Double) {
+            val parameter = parameterRows[group]
+            val gradient = rawGradient.coerceIn(
+                -activeStrategy.gradientClipNorm, activeStrategy.gradientClipNorm
+            )
+            val lr = (config.learningRate * activeStrategy.learningRateScale).coerceIn(1e-5, 0.2)
+            val step = optimizerStep.coerceAtLeast(1)
+            val m = firstMoment[group]
+            val v = secondMoment[group]
+            val deltaAvg = deltaAverage[group]
+            val update = when (activeStrategy.optimizer) {
+                Optimizer.SGD -> lr * gradient
+                Optimizer.MOMENTUM -> {
+                    m[index] = activeStrategy.momentum * m[index] + gradient
+                    lr * m[index]
+                }
+                Optimizer.RMSPROP -> {
+                    v[index] = 0.99 * v[index] + 0.01 * gradient * gradient
+                    lr * gradient / (sqrt(v[index]) + 1e-8)
+                }
+                Optimizer.ADAGRAD -> {
+                    v[index] += gradient * gradient
+                    lr * gradient / (sqrt(v[index]) + 1e-8)
+                }
+                Optimizer.ADADELTA -> {
+                    v[index] = 0.95 * v[index] + 0.05 * gradient * gradient
+                    val delta = sqrt(deltaAvg[index] + 1e-6) /
+                        sqrt(v[index] + 1e-6) * gradient
+                    deltaAvg[index] = 0.95 * deltaAvg[index] + 0.05 * delta * delta
+                    lr * delta
+                }
+                Optimizer.LION -> {
+                    val direction = kotlin.math.sign(0.9 * m[index] + 0.1 * gradient)
+                    m[index] = 0.99 * m[index] + 0.01 * gradient
+                    lr * direction
+                }
+                Optimizer.NADAM -> {
+                    m[index] = 0.9 * m[index] + 0.1 * gradient
+                    v[index] = 0.999 * v[index] + 0.001 * gradient * gradient
+                    val mHat = m[index] / (1.0 - 0.9.pow(step))
+                    val vHat = v[index] / (1.0 - 0.999.pow(step))
+                    val nesterov = 0.9 * mHat + 0.1 * gradient / (1.0 - 0.9.pow(step))
+                    lr * nesterov / (sqrt(vHat) + 1e-8)
+                }
+                Optimizer.ADAM, Optimizer.ADAMW -> {
+                    m[index] = 0.9 * m[index] + 0.1 * gradient
+                    v[index] = 0.999 * v[index] + 0.001 * gradient * gradient
+                    val mHat = m[index] / (1.0 - 0.9.pow(step))
+                    val vHat = v[index] / (1.0 - 0.999.pow(step))
+                    val adam = lr * mHat / (sqrt(vHat) + 1e-8)
+                    if (activeStrategy.optimizer == Optimizer.ADAMW) {
+                        adam + lr * activeStrategy.weightDecay * parameter[index]
+                    } else adam
+                }
+                Optimizer.AUTO -> error("AUTO нельзя использовать как конкретный оптимизатор.")
+            }
+            parameter[index] -= update
+        }
+
         val history = mutableListOf<CnnTrainingPoint>()
-        // Reuse one index buffer instead of allocating a new shuffled List each epoch.
         val order = IntArray(training.size) { it }
         for (epoch in 1..epochs) {
             if (shouldStop()) break
             var lossSum = 0.0
             var correct = 0
             var processed = 0
-            // Fisher-Yates shuffle in-place to avoid allocating a temporary list.
             for (i in order.lastIndex downTo 1) {
                 val j = random.nextInt(i + 1)
                 val value = order[i]
                 order[i] = order[j]
                 order[j] = value
             }
+
             for (index in order) {
                 if (shouldStop()) break
                 val sample = training[index]
@@ -205,20 +337,27 @@ class ConvolutionalClassifier(config: CnnConfig) {
                 lossSum += -ln(pass.probabilities[target].coerceAtLeast(1e-12))
                 if (pass.probabilities.indices.maxByOrNull { pass.probabilities[it] } == target) correct++
 
-                val denseGradient = DoubleArray(config.classes) { pass.probabilities[it] - if (it == target) 1.0 else 0.0 }
+                val denseGradient = DoubleArray(config.classes) {
+                    pass.probabilities[it] - if (it == target) 1.0 else 0.0
+                }
                 val pooledGradient = DoubleArray(featureCount)
-                // Backpropagate through the classifier using the pre-update weights.
+                // Backpropagate with the pre-update dense weights.
                 for (classIndex in 0 until config.classes) {
                     val delta = denseGradient[classIndex]
                     for (feature in 0 until featureCount) {
                         pooledGradient[feature] += denseWeights[classIndex][feature] * delta
                     }
                 }
+
+                optimizerStep++
                 for (classIndex in 0 until config.classes) {
                     val delta = denseGradient[classIndex]
-                    denseBias[classIndex] -= config.learningRate * delta
+                    applyGradient(denseBiasGroup, classIndex, delta)
                     for (feature in 0 until featureCount) {
-                        denseWeights[classIndex][feature] -= config.learningRate * delta * pass.pooled[feature]
+                        applyGradient(
+                            denseWeightGroups[classIndex], feature,
+                            delta * pass.pooled[feature]
+                        )
                     }
                 }
 
@@ -237,13 +376,15 @@ class ConvolutionalClassifier(config: CnnConfig) {
                         for (x in 0 until convWidth) {
                             val delta = convGradient[filter][y * convWidth + x]
                             if (delta == 0.0) continue
-                            convBias[filter] -= config.learningRate * delta
+                            applyGradient(convBiasGroup, filter, delta)
                             for (channel in 0 until config.inputChannels) {
                                 for (ky in 0 until config.kernelSize) {
                                     for (kx in 0 until config.kernelSize) {
                                         val inputIndex = (channel * config.imageHeight + y + ky) * config.imageWidth + x + kx
-                                        kernels[filter][channel][ky][kx] -=
-                                            config.learningRate * delta * sample.pixels[inputIndex]
+                                        applyGradient(
+                                            kernelRowGroups[filter][channel][ky], kx,
+                                            delta * sample.pixels[inputIndex]
+                                        )
                                     }
                                 }
                             }
@@ -262,17 +403,34 @@ class ConvolutionalClassifier(config: CnnConfig) {
                 }
                 lastValidationAccuracy = 100.0 * validationCorrect / validation.size
             }
+
+            if (selector != null && epoch % selector.trialEpochs == 0) {
+                val trialEnd = evaluateSearchSet()
+                val validationImprovement =
+                    (searchWindowStart.first - trialEnd.first) +
+                        (trialEnd.second - searchWindowStart.second) / 100.0 * 0.02
+                val selection = selector.completeTrial(validationImprovement)
+                searchWindowStart = trialEnd
+                activeStrategy = selection.strategy
+                resetOptimizerState()
+                onStrategyChanged(selection)
+            }
+
             val point = CnnTrainingPoint(
                 epoch = epoch,
                 loss = lossSum / processed,
                 accuracyPercent = accuracy,
-                validationAccuracyPercent = lastValidationAccuracy
+                validationAccuracyPercent = lastValidationAccuracy,
+                optimizerName = activeStrategy.description,
+                generation = selector?.generation ?: 0,
+                candidate = selector?.currentCandidate ?: 1
             )
             require(point.loss.isFinite() && point.accuracyPercent.isFinite() &&
-                point.validationAccuracyPercent.isFinite()) { "Обучение получило некорректные числовые значения." }
+                point.validationAccuracyPercent.isFinite()) {
+                "Обучение получило некорректные числовые значения."
+            }
             history += point
             onProgress(point)
-            // Thermal-aware pacing keeps long training runs responsive on phones.
             val cooldown = cooldownMillis().coerceIn(0L, 500L)
             if (cooldown > 0L && !shouldStop()) Thread.sleep(cooldown)
             if (shouldStop()) break

@@ -5,9 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.BitmapRegionDecoder
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
@@ -17,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,7 +54,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-import java.io.InputStream
 import kotlin.math.max
 
 class CnnImageLabActivity : ComponentActivity() {
@@ -69,7 +67,7 @@ private data class LabeledImage(val label: String, val views: List<DoubleArray>)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
+internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val powerManager = remember(context) {
         context.getSystemService(android.content.Context.POWER_SERVICE) as? PowerManager
@@ -87,6 +85,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
     var loss by remember { mutableStateOf(0.0) }
     var accuracy by remember { mutableStateOf(0.0) }
     var validationAccuracy by remember { mutableStateOf(0.0) }
+    var strategyLabel by remember { mutableStateOf("Автоподбор") }
+    var strategyGeneration by remember { mutableIntStateOf(1) }
+    var strategyCandidate by remember { mutableIntStateOf(1) }
     var status by remember { mutableStateOf("Добавь фотографии и укажи для каждой название класса.") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -105,10 +106,13 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: kotlin.error("Не удалось открыть фотографию.")
-        require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096 &&
-            bounds.outWidth.toLong() * bounds.outHeight <= 16_777_216L) {
-            "Поддерживаются изображения размером до 4096×4096 пикселей."
+            ?: kotlin.error("Не удалось открыть изображение из галереи.")
+        val sourceWidth = bounds.outWidth
+        val sourceHeight = bounds.outHeight
+        require(sourceWidth > 0 && sourceHeight > 0 &&
+            sourceWidth <= 32_768 && sourceHeight <= 32_768 &&
+            sourceWidth.toLong() * sourceHeight.toLong() <= 100_000_000L) {
+            "Не удалось определить размер изображения или его разрешение превышает 100 Мп."
         }
         val orientation = runCatching {
             resolver.openInputStream(uri)?.use { stream ->
@@ -118,39 +122,45 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
             } ?: ExifInterface.ORIENTATION_NORMAL
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-        fun toTensor(source: Bitmap): DoubleArray {
-            val matrix = Matrix().apply {
-                when (orientation) {
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
-                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
-                    ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
-                    ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
-                }
-            }
-            val oriented = if (orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270 &&
-                orientation != ExifInterface.ORIENTATION_NORMAL) {
-                Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            } else source
-            if (oriented !== source) source.recycle()
+        // Decode one bounded overview rather than relying on provider-dependent region decoders.
+        var sampleSize = 1
+        while (max(sourceWidth / sampleSize, sourceHeight / sampleSize) > 512) sampleSize *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: kotlin.error("Не удалось декодировать изображение. Попробуй PNG, JPEG или WebP.")
 
+        val orientationMatrix = Matrix().apply {
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
+            }
+        }
+        val oriented = if (orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270 &&
+            orientation != ExifInterface.ORIENTATION_NORMAL) {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, orientationMatrix, true)
+        } else decoded
+        if (oriented !== decoded) decoded.recycle()
+
+        fun toTensor(source: Bitmap): DoubleArray {
             val fitted = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
             try {
                 val canvas = Canvas(fitted)
                 canvas.drawColor(android.graphics.Color.BLACK)
-                val scale = minOf(32f / oriented.width, 32f / oriented.height)
-                val width = oriented.width * scale
-                val height = oriented.height * scale
-                val destination = RectF((32f - width) / 2f, (32f - height) / 2f,
-                    (32f + width) / 2f, (32f + height) / 2f)
-                canvas.drawBitmap(oriented, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
-            } finally {
-                oriented.recycle()
-            }
-            return try {
-                DoubleArray(32 * 32) { index ->
+                val fit = ImageFitCalculator.fit(source.width, source.height)
+                val destination = RectF(
+                    fit.left, fit.top, fit.left + fit.width, fit.top + fit.height
+                )
+                canvas.drawBitmap(source, null, destination, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+                return DoubleArray(32 * 32) { index ->
                     val pixel = fitted.getPixel(index % 32, index / 32)
                     val red = (pixel shr 16 and 0xff) / 255.0
                     val green = (pixel shr 8 and 0xff) / 255.0
@@ -163,57 +173,43 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         }
 
         val views = mutableListOf<DoubleArray>()
-        var decoder: BitmapRegionDecoder? = null
         try {
-            decoder = resolver.openInputStream(uri)?.use { BitmapRegionDecoder.newInstance(it, false) }
-            if (decoder != null) {
-                val regions = if (max(bounds.outWidth, bounds.outHeight) > 512) {
-                    val midX = bounds.outWidth / 2
-                    val midY = bounds.outHeight / 2
-                    listOf(
-                        Rect(0, 0, midX, midY),
-                        Rect(midX, 0, bounds.outWidth, midY),
-                        Rect(0, midY, midX, bounds.outHeight),
-                        Rect(midX, midY, bounds.outWidth, bounds.outHeight)
+            views += toTensor(oriented)
+            if (max(oriented.width, oriented.height) > 256) {
+                val xMid = oriented.width / 2
+                val yMid = oriented.height / 2
+                val regions = when {
+                    oriented.width > 1 && oriented.height > 1 -> listOf(
+                        intArrayOf(0, 0, xMid, yMid),
+                        intArrayOf(xMid, 0, oriented.width - xMid, yMid),
+                        intArrayOf(0, yMid, xMid, oriented.height - yMid),
+                        intArrayOf(xMid, yMid, oriented.width - xMid, oriented.height - yMid)
                     )
-                } else emptyList()
-                // Global overview plus four independently decoded quadrants.
-                val allRegions = listOf(Rect(0, 0, bounds.outWidth, bounds.outHeight)) + regions
-                for (region in allRegions) {
-                    var sampleSize = 1
-                    while (max(region.width(), region.height()) / sampleSize > 256) sampleSize *= 2
-                    val options = BitmapFactory.Options().apply {
-                        inSampleSize = sampleSize
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    oriented.width > 1 -> listOf(
+                        intArrayOf(0, 0, xMid, oriented.height),
+                        intArrayOf(xMid, 0, oriented.width - xMid, oriented.height)
+                    )
+                    oriented.height > 1 -> listOf(
+                        intArrayOf(0, 0, oriented.width, yMid),
+                        intArrayOf(0, yMid, oriented.width, oriented.height - yMid)
+                    )
+                    else -> emptyList()
+                }
+                regions.forEach { region ->
+                    val crop = Bitmap.createBitmap(oriented, region[0], region[1], region[2], region[3])
+                    try {
+                        views += toTensor(crop)
+                    } finally {
+                        crop.recycle()
                     }
-                    val bitmap = decoder.decodeRegion(region, options)
-                        ?: kotlin.error("Не удалось прочитать фрагмент изображения.")
-                    views += toTensor(bitmap)
                 }
             }
-        } catch (_: Exception) {
-            views.clear()
         } finally {
-            decoder?.recycle()
-        }
-
-        // Some image providers/formats do not support region decoding. Keep those
-        // images usable through a bounded-memory overview fallback.
-        if (views.isEmpty()) {
-            var sampleSize = 1
-            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 256) sampleSize *= 2
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-                ?: kotlin.error("Формат изображения не поддерживается этим устройством.")
-            views += toTensor(bitmap)
+            oriented.recycle()
         }
         views
     }
-
-    val addPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val addPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 try {
@@ -230,7 +226,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         }
     }
 
-    val classifyPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val classifyPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 try {
@@ -253,6 +249,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
         background = Color(0xFF000000), surface = Color(0xFF171717)
     )) {
         Scaffold(
+            modifier = modifier,
             topBar = { if (onBackToRnn == null) TopAppBar(title = { Text("Обучение изображений") }) }
         ) { padding ->
             LazyColumn(
@@ -266,7 +263,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                             Text("Вернуться к текстовой модели")
                         }
                     }
-                    Text("Фото до 4096×4096 пикселей. CNN анализирует общий вид и, если доступно декодирование фрагментов, четыре части оригинала. Каждое представление приводится к 32×32 в оттенках серого. Поддерживаемые форматы зависят от Android и декодера устройства. Обработка полностью офлайн.")
+                    Text("Квадратные и прямоугольные изображения поддерживаются. Разрешение уменьшается перед обработкой; пропорции сохраняются, пустые участки заполняются чёрным. Для крупных изображений дополнительно анализируются фрагменты. Обработка полностью офлайн.")
                     OutlinedTextField(
                         value = label,
                         onValueChange = { label = it.take(40) },
@@ -275,7 +272,7 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                         singleLine = true
                     )
                     Button(
-                        onClick = { addPhoto.launch(arrayOf("image/*")) },
+                        onClick = { addPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         enabled = !training && samples.size < 200,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("＋ Добавить фотографию из галереи") }
@@ -310,7 +307,18 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                             accuracy = 0.0
                             validationAccuracy = 0.0
                             error = null
-                            status = "Обучение CNN на устройстве…"
+                            status = if (plannedEpochs >= 100) {
+                                "Обучение CNN на устройстве…"
+                            } else {
+                                "План — $plannedEpochs эпох. Для полного автоподбора нужно минимум 100, поэтому используется Adam."
+                            }
+                            strategyLabel = if (plannedEpochs >= 100) {
+                                "Подбор оптимизатора"
+                            } else {
+                                "Adam · автоподбор требует 100 эпох"
+                            }
+                            strategyGeneration = if (plannedEpochs >= 100) 1 else 0
+                            strategyCandidate = 1
                             scope.launch {
                                 val trainingContext = currentCoroutineContext()
                                 try {
@@ -337,6 +345,9 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                                     loss = point.loss
                                                     accuracy = point.accuracyPercent
                                                     validationAccuracy = point.validationAccuracyPercent
+                                                    strategyLabel = point.optimizerName
+                                                    strategyGeneration = point.generation
+                                                    strategyCandidate = point.candidate
                                                 }
                                             },
                                             cooldownMillis = {
@@ -350,6 +361,13 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                                                         else -> 0L
                                                     }
                                                 } else 0L
+                                            },
+                                            onStrategyChanged = { selection ->
+                                                scope.launch {
+                                                    strategyLabel = "${selection.strategy.description} · лучший: ${selection.bestStrategy.description}"
+                                                    strategyGeneration = selection.generation
+                                                    strategyCandidate = selection.candidate
+                                                }
                                             }
                                         )
                                             require(history.isNotEmpty()) { "Обучение остановлено до первой эпохи; модель не сохранена." }
@@ -399,12 +417,13 @@ internal fun CnnImageLab(directory: File, onBackToRnn: (() -> Unit)? = null) {
                     if (training) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text("Эпоха: $progress / $totalEpochs · Loss: ${"%.5f".format(loss)} · Обучение: ${"%.1f".format(accuracy)}% · Проверка (последний замер): ${"%.1f".format(validationAccuracy)}%")
+                        Text("Метод: $strategyLabel · поколение $strategyGeneration · кандидат $strategyCandidate/5")
                         OutlinedButton(onClick = { stopSignal.set(true) }, modifier = Modifier.fillMaxWidth()) { Text("Остановить обучение") }
                     }
                     Text(status)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     OutlinedButton(
-                        onClick = { classifyPhoto.launch(arrayOf("image/*")) },
+                        onClick = { classifyPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         enabled = activeModel != null && !training,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Проверить новую фотографию") }
