@@ -388,15 +388,16 @@ private fun ChatFirstApp(directory: String) {
                                                 val rows = text.substringAfter('\n', "").lines().filter { it.isNotBlank() }
                                                 val result = UniversalForecaster().predict(rows)
                                                 result.numeric?.points?.joinToString("\n") { "+${it.step}: ${"%.3f".format(it.value)}" }
-                                                    ?: result.events?.predictions?.joinToString("\n") { "${it.event}: ${"%.1f".format(it.probability * 100)}%" }.orEmpty()
+                                                    ?: result.events?.predictions?.joinToString("\n") { "${it.event}: ${"%.1f".format(it.probability * 100)}%" }?.ifBlank { "Недостаточно повторяющихся переходов для прогноза." }.orEmpty()
                                             } else {
                                                 val selected = requireNotNull(model)
                                                 selected.generate(text, 160, temperature = generationTemperature.toDouble(), topK = generationTopK.coerceIn(1, selected.tokenCount), repetitionPenalty = generationRepetitionPenalty.toDouble())
                                             }
                                         }
                                         messages = messages + ChatLine(false, response.ifBlank { "Пока не могу сформировать ответ. Добавь похожие примеры и переобучи сеть." })
-                                    } catch (_: Exception) {
-                                        messages = messages + ChatLine(false, "Не удалось сформировать ответ. Попробуй ещё раз.")
+                                    } catch (e: Exception) {
+                                        val detail = if (text.startsWith("/прогноз", ignoreCase = true) && e is IllegalArgumentException) e.message else null
+                                        messages = messages + ChatLine(false, detail ?: "Не удалось сформировать ответ. Попробуй ещё раз.")
                                     } finally {
                                         generating = false
                                     }
