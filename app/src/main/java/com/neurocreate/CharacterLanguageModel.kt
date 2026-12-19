@@ -706,7 +706,7 @@ class CharacterLanguageModel private constructor(
                 val stopThreshold = if (zeroTarget) 0.1 else targetErrorPercent
                 val isEvaluationRound = !zeroTarget || blocks % 10 == 0
                 if (isEvaluationRound && finalError <= stopThreshold) break
-                if (zeroTarget && blocks >= 60) break
+                if (zeroTarget && epoch >= maxEpochs) break
             }
             return buildModel()
         }
