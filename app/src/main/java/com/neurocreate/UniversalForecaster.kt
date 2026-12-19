@@ -67,9 +67,9 @@ class UniversalForecaster {
             "Линейный тренд",
             "Экспоненциальное сглаживание"
         )
-        val historicalErrors = names.associateWith { mutableListOf<Double>() }
+        val historicalErrors = names.associateWith { ErrorStats() }
         val ensembleResiduals = mutableListOf<Double>()
-        val magnitude = (values.sumOf { kotlin.math.abs(it) } / values.size).coerceAtLeast(1.0)
+        var absoluteSum = kotlin.math.abs(values[0]) + kotlin.math.abs(values[1])
 
         var prefixSum = values[0] + values[1]
         var smoothed = 0.3 * values[1] + 0.7 * values[0]
@@ -83,16 +83,17 @@ class UniversalForecaster {
                 names[2] to (last + (last - values[0]) / (origin - 1)),
                 names[3] to smoothed
             )
-            val weightsBeforeObservation = calculateWeights(names, historicalErrors, magnitude)
+            val weightsBeforeObservation = calculateWeights(names, historicalErrors, (absoluteSum / origin).coerceAtLeast(1.0))
             val ensemblePrediction = names.sumOf { name ->
                 modelPredictions.getValue(name) * weightsBeforeObservation.getValue(name)
             }
             val actual = values[origin]
             ensembleResiduals += kotlin.math.abs(ensemblePrediction - actual)
             names.forEach { name ->
-                historicalErrors.getValue(name) += kotlin.math.abs(modelPredictions.getValue(name) - actual)
+                historicalErrors.getValue(name).add(kotlin.math.abs(modelPredictions.getValue(name) - actual))
             }
 
+            absoluteSum += kotlin.math.abs(actual)
             prefixSum += actual
             smoothed = 0.3 * actual + 0.7 * smoothed
         }
@@ -119,14 +120,21 @@ class UniversalForecaster {
         return NumericForecast(points, weights, mae, values.size)
     }
 
+    private class ErrorStats {
+        private var sum = 0.0
+        private var count = 0
+        val mean: Double get() = if (count == 0) 0.0 else sum / count
+        fun add(error: Double) { sum += error; count++ }
+    }
+
     private fun calculateWeights(
         names: List<String>,
-        errors: Map<String, List<Double>>,
+        errors: Map<String, ErrorStats>,
         magnitude: Double
     ): Map<String, Double> {
         val uniform = 1.0 / names.size
         val meanErrors = names.associateWith { name ->
-            errors.getValue(name).average().takeIf { it.isFinite() } ?: 0.0
+            errors.getValue(name).mean
         }
         val stabilizer = (magnitude * 0.01).coerceAtLeast(1e-9)
         val raw = names.associateWith { name -> 1.0 / (meanErrors.getValue(name) + stabilizer) }
