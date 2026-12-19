@@ -45,7 +45,7 @@ private fun ChatFirstApp(directory: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { CharacterModelStore(java.io.File(directory, "neuro_models")) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(1) }
     var pairs by remember { mutableStateOf(emptyList<PairRow>()) }
     var corpusText by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
@@ -137,7 +137,7 @@ private fun ChatFirstApp(directory: String) {
         Scaffold(
             topBar = { TopAppBar(title = { Text("Neuro Create") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080808))) },
             bottomBar = {
-                NavigationBar {
+                if (!imageLab) NavigationBar {
                     listOf("Обучение", "Чат", "Модели", "Данные", "Прогноз").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = tab == i,
@@ -373,7 +373,7 @@ private fun ChatFirstApp(directory: String) {
                     ) { Text(if (benchmarking) "Тестирование…" else "Проверить скорость модели") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !generating && !benchmarking) { Text("▧") }
-                        OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Напиши сообщение") }, enabled = !generating)
+                        OutlinedTextField(chatInput, { chatInput = it.take(1_900) }, modifier = Modifier.weight(1f), label = { Text("Сообщение") }, enabled = !generating)
                         IconButton(
                             enabled = chatInput.isNotBlank() && !generating && (active != null || chatInput.startsWith("/прогноз", ignoreCase = true)),
                             onClick = {
